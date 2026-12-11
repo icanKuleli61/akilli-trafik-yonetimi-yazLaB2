@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Türkiye şehir içi hız sınırları için yol tipi geçersiz kılmaları.
+  SUMO'nun varsayılan OSM tip dosyası (osmNetconvert.typ.xml) kırsal hızlar atar
+  (ör. secondary = 100 km/sa). OSM'de maxspeed etiketi bulunan yollarda etiket değeri önceliklidir;
+  bu dosya yalnızca etiketsiz yolların varsayılanını değiştirir.
+    - Ana / tali arterler (primary, secondary, tertiary): 50 km/sa (şehir içi genel sınır)
+    - Bağlantı kolları (*_link): 40 km/sa
+    - Konut sokakları / sınıflandırılmamış: 30 km/sa
+-->
+<types>
+    <type id="highway.primary"        numLanes="2" speed="13.89" priority="12" oneway="false" disallow="rail rail_urban rail_electric rail_fast tram drone aircraft scooter container wheelchair subway cable_car ship"/>
+    <type id="highway.primary_link"   numLanes="1" speed="11.11" priority="7"  oneway="false" disallow="rail rail_urban rail_electric rail_fast tram drone aircraft scooter container wheelchair subway cable_car ship"/>
+    <type id="highway.secondary"      numLanes="1" speed="13.89" priority="11" oneway="false" disallow="rail rail_urban rail_electric rail_fast tram drone aircraft scooter container wheelchair subway cable_car ship"/>
+    <type id="highway.secondary_link" numLanes="1" speed="11.11" priority="6"  oneway="false" disallow="rail rail_urban rail_electric rail_fast tram drone aircraft scooter container wheelchair subway cable_car ship"/>
+    <type id="highway.tertiary"       numLanes="1" speed="13.89" priority="10" oneway="false" disallow="rail rail_urban rail_electric rail_fast tram drone aircraft scooter container wheelchair subway cable_car ship"/>
+    <type id="highway.tertiary_link"  numLanes="1" speed="11.11" priority="5"  oneway="false" disallow="rail rail_urban rail_electric rail_fast tram drone aircraft scooter container wheelchair subway cable_car ship"/>
+    <type id="highway.unclassified"   numLanes="1" speed="8.33"  priority="4"  oneway="false" disallow="rail rail_urban rail_electric rail_fast tram drone aircraft scooter container wheelchair subway cable_car ship"/>
+    <type id="highway.residential"    numLanes="1" speed="8.33"  priority="3"  oneway="false" disallow="rail rail_urban rail_electric rail_fast tram drone aircraft scooter container wheelchair subway cable_car ship"/>
+</types>

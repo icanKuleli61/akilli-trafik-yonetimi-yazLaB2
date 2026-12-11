@@ -1,0 +1,43 @@
+# ---------------------------------------------------------------------
+# Python / işletim sistemi / editör
+# ---------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+*.log
+
+# ---------------------------------------------------------------------
+# Yerel sürüm yedekleri: GitHub'a kesinlikle gönderilmez. Sürüm geçmişini git tutar.
+# ---------------------------------------------------------------------
+arsiv/
+
+# ---------------------------------------------------------------------
+# Yeniden üretilebilir ara çıktılar
+# ---------------------------------------------------------------------
+# netconvert ara dosyaları (ag_olustur.py, ag_sadelestir.py üretir)
+haritalar/secilen_bolge/ara_ciktilar/
+# duarouter / randomTrips ara dosyaları (talep_olustur.py üretir).
+# Son rota dosyaları (simulasyon/rotalar/<senaryo>/<senaryo>_t42/43/44.rou.xml) depoda tutulur:
+# sabit zamanlı ve adaptif kontrol aynı rota dosyalarıyla karşılaştırılacak (PDF bölüm 7).
+simulasyon/rotalar/*/ara/
+
+# ---------------------------------------------------------------------
+# Koşu çıktıları (senaryo_calistir.py, sinyal_dogrula.py ve sumo-gui yeniden üretir; ~40 MB)
+# Raporlar (sonuclar/*.md), metrik tablosu (sonuclar/metrik_ozeti.csv) ve grafikler depoda kalır.
+# ---------------------------------------------------------------------
+sonuclar/*/*
+!sonuclar/grafikler/*
+# sumo-gui başlatıcıları çıktıyı sonuclar/<senaryo>/gui/ altına yazar; SUMO eksik klasörü oluşturmadığı için
+# bu klasörler boş .gitkeep dosyasıyla depoda tutulur
+!sonuclar/*/gui/
+sonuclar/*/gui/*
+!sonuclar/*/gui/.gitkeep
+
+# ekran_goruntusu_al.py'nin geçici GUI ayar dosyaları
+ekran_goruntuleri/.gui_ayar_*.xml

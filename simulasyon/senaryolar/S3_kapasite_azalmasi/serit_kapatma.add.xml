@@ -1,0 +1,19 @@
+<?xml version='1.0' encoding='utf-8'?>
+<additional>
+    <!-- Milli Egemenlik Cd. kuzeydoğu yönü, K3 yaklaşımı (son ~188 m) sağ şerit kapalı - yol çalışması -->
+    <rerouter id="S3_serit_kapatma" edges="89795741#1 89795741#2">
+        <interval begin="600" end="3600">
+            <closingLaneReroute id="89795741#1_0" disallow="all" />
+            <closingLaneReroute id="89795741#2_0" disallow="all" />
+        </interval>
+    </rerouter>
+    <variableSpeedSign id="S3_calisma_bolgesi_hiz" lanes="89795741#1_1 89795741#2_1">
+        <step time="600" speed="8.33" />
+        <step time="3600" speed="-1" />
+    </variableSpeedSign>
+    <poly id="kapali_89795741#1_0" type="yol_calismasi" color="255,120,0,170" layer="10" lineWidth="3.2" fill="0" shape="180.36,235.07 246.00,327.80" />
+    <poly id="kapali_89795741#2_0" type="yol_calismasi" color="255,120,0,170" layer="10" lineWidth="3.2" fill="0" shape="255.76,341.58 296.98,399.76 298.60,402.05" />
+    <poi id="YOL_CALISMASI_serit_kapali" name="YOL ÇALIŞMASI: turuncu şerit kapalı (10.-60. dk)" type="uyari" color="0,0,0,0" layer="12" x="339.20" y="402.63" width="0.1" height="0.1">
+        <param key="etiket" value="YOL ÇALIŞMASI: turuncu şerit kapalı (10.-60. dk)" />
+    </poi>
+</additional>

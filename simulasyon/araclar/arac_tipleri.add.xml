@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Araç tipleri — şehir içi karma trafik.
+  Uzunluk / hızlanma / yavaşlama değerleri tipik Türkiye şehir içi filo özelliklerine göre
+  (SUMO varsayılanları ve HBEFA emisyon sınıfları temel alınarak) seçilmiştir.
+  speedFactor: sürücülerin hız limitine uyum dağılımı (normal dağılım: ortalama, sapma, alt, üst).
+  sigma: Krauss modelinde sürücü kusurluluğu (0 = kusursuz).
+  impatience: uzun bekleyen sürücünün kontrolsüz kavşakta daha küçük boşluk kabul etme eğilimi (0-1).
+-->
+<additional>
+    <!-- Binek otomobil -->
+    <vType id="binek" vClass="passenger" guiShape="passenger" color="0.95,0.95,0.95"
+           length="4.5" width="1.8" height="1.5" minGap="2.5"
+           maxSpeed="50.0" speedFactor="normc(1.0,0.10,0.75,1.25)"
+           accel="2.6" decel="4.5" emergencyDecel="9.0" apparentDecel="4.5"
+           sigma="0.5" tau="1.0" carFollowModel="Krauss" impatience="0.5"
+           lcStrategic="1.0" lcCooperative="1.0" lcSpeedGain="1.0" lcKeepRight="1.0"
+           emissionClass="HBEFA3/PC_G_EU4" personCapacity="4"/>
+
+    <!-- Hafif ticari araç (panelvan / kamyonet) -->
+    <vType id="hafif_ticari" vClass="delivery" guiShape="delivery" color="0.20,0.55,0.95"
+           length="5.8" width="2.0" height="2.4" minGap="2.5"
+           maxSpeed="38.9" speedFactor="normc(0.95,0.08,0.75,1.15)"
+           accel="2.0" decel="4.0" emergencyDecel="8.0" apparentDecel="4.0"
+           sigma="0.5" tau="1.1" carFollowModel="Krauss" impatience="0.4"
+           emissionClass="HBEFA3/LDV_D_EU4" personCapacity="3"/>
+
+    <!-- Ağır vasıta (kamyon) -->
+    <vType id="agir_vasita" vClass="truck" guiShape="truck" color="0.85,0.35,0.10"
+           length="12.0" width="2.5" height="3.8" minGap="3.0"
+           maxSpeed="25.0" speedFactor="normc(0.90,0.05,0.75,1.05)"
+           accel="1.1" decel="3.5" emergencyDecel="7.0" apparentDecel="3.5"
+           sigma="0.4" tau="1.4" carFollowModel="Krauss" impatience="0.2"
+           lcSpeedGain="0.5"
+           emissionClass="HBEFA3/HDV_D_EU4" personCapacity="2"/>
+</additional>

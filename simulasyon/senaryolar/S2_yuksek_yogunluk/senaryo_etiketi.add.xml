@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8'?>
+<additional>
+    <poi id="senaryo_adi" name="S2 - Yüksek yoğunluk (ana yönde ani talep artışı + yan yoldan yüksek katılım)" type="senaryo" color="0,0,0,0" layer="12" x="376.79" y="793.72" width="0.1" height="0.1">
+        <param key="etiket" value="S2 - Yüksek yoğunluk (ana yönde ani talep artışı + yan yoldan yüksek katılım)" />
+    </poi>
+</additional>

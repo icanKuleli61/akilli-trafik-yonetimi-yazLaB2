@@ -1,0 +1,3 @@
+# Python bağımlılıkları (SUMO ayrıca kurulmalı ve SUMO_HOME tanımlı olmalı; traci/sumolib SUMO ile gelir)
+pyyaml>=6.0
+matplotlib>=3.7

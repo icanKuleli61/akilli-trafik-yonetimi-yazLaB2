@@ -1,0 +1,241 @@
+# =====================================================================
+# Proje yapılandırması — betikler tüm parametreleri buradan okur
+# (parametreler kod içine gömülmez; başka bir ağ için bu dosya uyarlanır).
+# =====================================================================
+
+harita:
+  # Seçilen bölge: Adapazarı (Sakarya) merkez, Milli Egemenlik Caddesi — üç ardışık sinyalize kavşak
+  gorunen_ad: "Adapazarı (Sakarya) - Milli Egemenlik Caddesi"
+  bolge_adi: "Sakarya / Adapazarı - Milli Egemenlik Caddesi (Gökçe Sk. - Maliye Cd. - Zübeyde Hanım Cd.)"
+  indirme_kutusu: "30.3830,40.7640,30.3960,40.7750"      # batı,güney,doğu,kuzey — Overpass'tan indirilen alan
+  sinir_kutusu:   "30.3850,40.7655,30.3942,40.7735"      # batı,güney,doğu,kuzey — simülasyona alınan alan (~780 m x 890 m)
+  osm: haritalar/secilen_bolge/adapazari_uc_kavsak.osm.xml                  # Overpass ham verisi (değiştirilmez)
+  osm_kirpilmis: haritalar/secilen_bolge/adapazari_uc_kavsak_kirpilmis.osm.xml
+  # Simülasyon alanı: K3 -> K1 ekseni boyunca koridor (gereksiz mahalle yollarını dışarıda bırakır).
+  # Ana caddelerin kolları ve koridora bitişik ilk sokak sırası (alternatif güzergâhlar) korunur.
+  koridor:
+    eksen: [K3, K1]           # koridor ekseninin uç kavşakları
+    uc_uzatma_m: 170          # eksenin iki ucundan dışarı uzatma (giriş yolları)
+    tampon_m: 120             # eksene dik yarı genişlik
+  kirpma_payi_m: 60             # kutu dışına bırakılan giriş yolu payı (metre)
+  ag_tam: haritalar/secilen_bolge/adapazari_uc_kavsak.net.xml        # ag_olustur.py çıktısı: OSM'den tam koridor ağı (değiştirilmez)
+  ag: haritalar/secilen_bolge/adapazari_uc_kavsak_sade.net.xml       # ag_sadelestir.py çıktısı: simülasyonda kullanılan ağ
+  # Sadeleştirilmiş ağ = tam ağın alt kümesi. Yol geometrisi, şeritler ve korunan yollar arasındaki bağlantılar tam
+  # ağdan aynen alınır; yeni yol ya da bağlantı eklenmez. Hocanın isteri (PDF bölüm 3): birbirini etkileyen en az üç
+  # bağlantılı sinyalize kavşak + yan yoldan katılım senaryosu. Bunun için gereken yollar korunur, yalnızca arka plan
+  # (randomTrips) trafiği taşıyan mahalle ızgarası çıkarılır. Gerekçe ve ölçümler: sonuclar/ag_sadelestirme_raporu.md
+  sadelestirme:
+    korunan_yol_tipleri: [highway.secondary, highway.secondary_link]   # MEC, Maliye, Zübeyde Hanım, Erbakan, K3 serbest sağ kolları
+    korunan_kollar:
+      - ad: "K1 Gökçe Sk. yaklaşımı (Kudüs Cd. girişiyle)"
+        gerekce: "K1'in sinyalli kolu; S2'deki 'yan yoldan yüksek katılım' bu yoldan gelir"
+        kenarlar: ["138222575#3", "1475093417#0", "1475093417#1", "1475093417#2", "1475093417#3"]
+      - ad: "K1 kuzey çıkışı (adsız tek yönlü sokak, Güz Sk. yönü)"
+        gerekce: "K1'in çıkış kolu (sol dönüş 2, düz 7, sağ 3); K1'in 30 m güneybatısında MEC'ten bu sokağa sağa dönüş (140817776) de K1 yaklaşımını etkiler"
+        kenarlar: ["140817759#1", "140817816#0", "140817776"]
+      - ad: "K2 Harmanlık Sk. kolu (giriş ve çıkış, ~175 m)"
+        gerekce: "K2'nin sinyalli kolu (giriş: bağlantı 4-7; çıkış: 3, 8, 13); kuyruk için ~175 m yaklaşım"
+        kenarlar: ["140817749#3", "140817749#4", "677773132", "491330758", "-140817749#4", "-140817749#3"]
+  yol_tipleri: haritalar/secilen_bolge/sehir_ici_yol_tipleri.typ.xml   # şehir içi hız sınırları
+  poligon: haritalar/secilen_bolge/adapazari_uc_kavsak.poly.xml
+
+# ---------------------------------------------------------------------
+# Çalışma kavşakları: OSM'de gerçekten trafik ışığı olarak işaretli düğüm kümeleri.
+# dugum = netconvert'in oluşturduğu SUMO kavşak kimliği (OSM düğüm numaralarından türetilir)
+# ---------------------------------------------------------------------
+kavsaklar:
+  # Yalnızca üç çalışma kavşağı. Hepsi Milli Egemenlik Cd. üzerinde ve OSM'de highway=traffic_signals
+  # olarak işaretli. dugum alanı boş bırakılırsa ag_olustur.py OSM düğümlerinden bulur.
+  K1:
+    ad: "Milli Egemenlik Cd. x Gökçe Sk."
+    kisa_ad: "Gökçe Sk."                    # sumo-gui etiketi
+    konum: [40.77207, 30.39235]          # enlem, boylam (OSM sinyal düğümlerinin ortalaması)
+    osm_dugumleri: [618274137, 1040766687]
+  K2:   # merkez kavşak
+    ad: "Milli Egemenlik Cd. x Maliye Cd. x Harmanlık Sk."
+    kisa_ad: "Maliye Cd. / Harmanlık Sk."                    # sumo-gui etiketi
+    konum: [40.76974, 30.39003]
+    osm_dugumleri: [1040766432, 4834255427, 4834550056, 4834550057]
+  K3:
+    ad: "Milli Egemenlik Cd. x Zübeyde Hanım Cd. x Prof. Dr. Necmettin Erbakan Blv."
+    kisa_ad: "Zübeyde Hanım Cd. / Erbakan Blv."                    # sumo-gui etiketi
+    konum: [40.76702, 30.38759]
+    osm_dugumleri: [4834255431, 6432734044, 6432734045, 6432734046]   # 4 yaklaşımın durma çizgisi sinyalleri
+    # Ayrık taşıt yollu kavşak: OSM'de 4 düğüm (aralarında 6-9 m). netconvert tek kavşak yapamadığı için
+    # açıkça birleştirilir; sinyal yukarıdaki 4 gerçek OSM sinyaline dayanır (yapay sinyal eklenmez).
+    birlestir: [1534154620, 1534154728, 3328521258, 3328521278]
+
+# ---------------------------------------------------------------------
+# Sabit zamanlı sinyal planları (baseline). Durum dizisinin her karakteri bir bağlantıyı
+# (linkIndex) gösterir: G=öncelikli yeşil, g=izinli (karşı akışa yol veren) yeşil,
+# y=sarı, r=kırmızı. Bağlantı sırası harita_bilgisi.md içindeki tablolardadır.
+# SUMO'da offset=x, döngünün x saniye gecikmeli başlaması demektir.
+# ---------------------------------------------------------------------
+sinyal:
+  sari_sure: 3
+  tum_kirmizi_sure: 2        # sarıdan sonra, biten yönler kırmızıyken kavşağın boşalması için güvenlik geçişi
+  program_kimligi: sabit_zamanli
+  # Fazlar `yesil` bağlantı kümeleriyle tanımlanır; sarı ve güvenlik geçişleri otomatik eklenir.
+  # KURAL: Aynı fazda yeşil olan iki bağlantı ne kesişir ne de aynı çıkış şeridine birleşir (izinli/yol verme
+  # yeşili "g" kullanılmaz). sinyal_planlari_olustur.py bunu ağdaki çatışma matrisine göre doğrular.
+  # Ortak döngü 100 s; ofsetler K3 -> K2 -> K1 (kuzeydoğu) yönünde yeşil dalga için seçildi
+  # (SUMO'da ofset ileri öteleme: 0. faz simülasyonun `ofset`. saniyesinde başlar).
+  # Yapı: ana caddenin iki yönü birlikte düz + sola dönüşler ayrı korumalı fazda (izinli sol yok).
+  # Denenen ve bırakılan seçenekler (S1, tohum 42, ort. bekleme): 120 s döngü 66 s; her ana kola ayrı faz 91 s;
+  # K3'te ana yöne daha uzun yeşil 53 s; bu yapı ve süreler 50.5 s. (Eski, izinli sollu plan 27.5 s idi ama sola dönenler karşı akımla çakışıyordu.)
+  planlar:
+    K1:
+      # 0 MEC (kuzeydoğudan, K2'ye giden) düz [şerit 0] | 1 düz [şerit 1] | 2 sol -> 140817759 (adsız sokak) [şerit 1]
+      # 3 MEC (K2'den gelen) sağ -> 140817759 [şerit 0] | 4 düz [şerit 0] | 5 düz [şerit 1]
+      # 6 Gökçe Sk. sağ -> MEC (K2 yönü) | 7 Gökçe Sk. düz -> 140817759 | 8 Gökçe Sk. sol -> MEC (kuzeydoğu)
+      ofset: 12
+      fazlar:
+        - {ad: "K1 Gökçe Sk. (tüm hareketler)",                       sure: 23, yesil: [6, 7, 8]}
+        - {ad: "K1 MEC kuzeydoğu kolu: düz + korumalı sol",           sure: 12, yesil: [0, 1, 2]}
+        - {ad: "K1 MEC iki yön düz (+ K2'den gelen sağ)",             sure: 50, yesil: [0, 1, 3, 4, 5]}
+    K2:
+      # 0 MEC (K1'den) sağ -> Maliye | 1,2 düz | 3 sol -> Harmanlık (şerit 1 düz+sol ortak)
+      # 4 Harmanlık sağ -> MEC (K1 yönü) | 5,6 düz -> Maliye | 7 sol -> MEC (K3 yönü)  (tek şerit)
+      # 8 MEC (K3'ten) sağ -> Harmanlık | 9,10 düz | 11 sol -> Maliye (şerit 1 düz+sol ortak)
+      # 12 Maliye sağ -> MEC (K3 yönü) | 13 düz -> Harmanlık | 14 sol -> MEC (K1 yönü)
+      ofset: 18
+      fazlar:
+        - {ad: "K2 MEC K1'den gelen kol: düz + korumalı sol",        sure: 7,  yesil: [0, 1, 2, 3, 4]}
+        - {ad: "K2 MEC iki yön düz + sağlar",                        sure: 27, yesil: [0, 1, 2, 8, 9, 10]}
+        - {ad: "K2 MEC K3'ten gelen kol: düz + korumalı sol",        sure: 18, yesil: [8, 9, 10, 11, 12]}
+        - {ad: "K2 Harmanlık Sk. (tüm hareketler)",                  sure: 7,  yesil: [4, 5, 6, 7, 12]}
+        - {ad: "K2 Maliye Cd. (tüm hareketler)",                     sure: 16, yesil: [0, 12, 13, 14]}
+    K3:
+      # 0 MEC (K2'den) sağ -> Erbakan | 1,2 düz
+      # 3 Zübeyde doğu taşıt yolu sağ -> MEC (K2 yönü) | 4 düz -> Erbakan | 5 sol -> MEC (güneybatı)
+      # 6 Zübeyde batı taşıt yolu sağ -> MEC (K2 yönü) | 7 düz -> Erbakan | 8 sol -> MEC (güneybatı)
+      # 9 MEC (güneybatıdan) düz [şerit 0] | 10 düz [şerit 1] | 11 sol -> Erbakan [şerit 1, düz+sol ortak]
+      # 12 Erbakan sağ -> MEC (güneybatı) | 13 sol -> MEC (K2 yönü)  (tek şerit)
+      ofset: 0
+      fazlar:
+        - {ad: "K3 MEC iki yön düz (+ K2'den gelen sağ)",            sure: 28, yesil: [0, 1, 2, 9, 10]}
+        - {ad: "K3 MEC güneybatı kolu: düz + korumalı sol",          sure: 10, yesil: [9, 10, 11, 12]}
+        - {ad: "K3 Zübeyde Hanım doğu taşıt yolu",                   sure: 12, yesil: [3, 4, 5, 12]}
+        - {ad: "K3 Zübeyde Hanım batı taşıt yolu",                   sure: 9,  yesil: [6, 7, 8, 12]}
+        - {ad: "K3 Erbakan Blv. (+ uyumlu sağlar)",                  sure: 16, yesil: [0, 3, 12, 13]}
+
+# ---------------------------------------------------------------------
+# Simülasyon
+# ---------------------------------------------------------------------
+simulasyon:
+  adim_uzunlugu: 1.0          # saniye
+  talep_suresi: 3600          # araç üretimi 0..3600 s
+  bitis: 4500                 # kalan araçların boşalması için ek süre
+  isinma_suresi: 300          # metrik hesabında dışlanacak ilk süre (s)
+  varsayilan_tohum: 42
+  tohumlar: [42, 43, 44]      # hocanın istediği "en az 3 farklı rastgele tohum"
+  isinlanma_suresi: 300       # time-to-teleport (kilitlenme durumunda)
+  detektor_uzunlugu: 150      # E2 kuyruk detektörü uzunluğu (m); şerit kısaysa önceki şeritlere uzanır
+  detektor_periyodu: 60       # E2 çıktı aralığı (s)
+
+# ---------------------------------------------------------------------
+# sumo-gui sunum görünümü
+# ---------------------------------------------------------------------
+gorunum:
+  koridoru_yatay_goster: true   # görünüm K1-K3 ekseni yatay olacak şekilde döndürülür (false: kuzey yukarı)
+  yakinlastirma: 245            # üç kavşak aynı karede, araçlar seçilebilir büyüklükte
+  yakin_cekim_yakinlastirma: 900   # K1 / K2 / K3 yakın çekim görünümleri
+  gecikme_ms: 80   # adım başına gecikme: araç hareketi gözle izlenebilir hızda
+  serit_cizim_genisletme: 1.0    # yalnızca çizim katsayısı; 1.35 denendi: şerit çizgileri kayboluyor, kavşak şekilleriyle hizasız
+  arka_plan_soluklugu: 0.6      # OSM arka plan poligonları zemine doğru soldurulur (yalnızca GUI)
+
+# ---------------------------------------------------------------------
+# Trafik talebi: giriş noktası başına saatlik araç sayısı ve hedef dağılımı.
+# Rotalar duarouter ile en kısa süre ölçütüne göre hesaplanır.
+# ---------------------------------------------------------------------
+noktalar:            # ad: SUMO kenar kimliği
+  giris:
+    MEC_KD:    "491330753#0"     # Milli Egemenlik Cd. kuzeydoğu girişi (K1'e doğru)
+    MEC_GB:    "89795741#1"      # Milli Egemenlik Cd. güneybatı girişi (K3'e doğru)
+    ZUBEYDE_D: "140007524#1"     # Zübeyde Hanım Cd. doğu taşıt yolu (K3'e doğru)
+    ZUBEYDE_B: "140007545#1"     # Zübeyde Hanım Cd. batı taşıt yolu (K3'e doğru)
+    ERBAKAN:   "326231525#0"     # Prof. Dr. Necmettin Erbakan Blv. (K3'e doğru, tek şerit)
+    MALIYE:    "672324862#2"     # Maliye Cd. batı girişi (K2'ye doğru)
+    GOKCE:     "138222575#3"     # Kudüs Cd. -> Gökçe Sk. (K1'e doğru yan yol)
+  cikis:
+    MEC_KD:    "491292367#1"     # Milli Egemenlik Cd. kuzeydoğu çıkışı
+    MEC_GB:    "140007548#3"     # Milli Egemenlik Cd. güneybatı çıkışı
+    ERBAKAN:   "326231520#0"     # Erbakan Blv. çıkışı
+    MALIYE:    "140119082#2"     # Maliye Cd. batı çıkışı
+    HARMANLIK: "-140817749#3"    # Harmanlık Sk. (K2 doğusu, mahalle)
+    K1_DOGU:   "140817816#0"     # K1 kuzey çıkışı (adsız sokak, Güz Sk. yönü). Tam ağda Güz Sk. "1509403853" idi;
+                                 # sadeleştirilmiş ağda aynı güzergâhın korunan son kenarı
+  yan_yol: "1475093417#0"        # Gökçe Sk.: yan yol akışının K1'e katıldığı zorunlu ara kenar
+
+arac_karisimi:          # ana akışlarda araç tipi oranları
+  binek: 0.80
+  hafif_ticari: 0.13
+  agir_vasita: 0.07
+arka_plan_karisimi:     # mahalle içi rastgele yolculuklar (ağır vasıta yok)
+  binek: 0.88
+  hafif_ticari: 0.12
+
+talep:
+  akislar:              # S1 (baz) saatlik hacimler — diğer senaryolar çarpanlarla türetilir
+    - {giris: MEC_KD,    arac_saat: 650, hedefler: {MEC_GB: 0.55, ERBAKAN: 0.13, MALIYE: 0.14, HARMANLIK: 0.08, K1_DOGU: 0.10}}
+    - {giris: MEC_GB,    arac_saat: 650, hedefler: {MEC_KD: 0.55, ERBAKAN: 0.10, MALIYE: 0.14, HARMANLIK: 0.08, K1_DOGU: 0.13}}
+    - {giris: ZUBEYDE_D, arac_saat: 200, hedefler: {MEC_KD: 0.45, ERBAKAN: 0.20, MEC_GB: 0.15, MALIYE: 0.20}}
+    - {giris: ZUBEYDE_B, arac_saat: 130, hedefler: {MEC_KD: 0.45, ERBAKAN: 0.20, MEC_GB: 0.15, MALIYE: 0.20}}
+    - {giris: ERBAKAN,   arac_saat: 150, hedefler: {MEC_KD: 0.50, MEC_GB: 0.30, MALIYE: 0.20}}
+    - {giris: MALIYE,    arac_saat: 240, hedefler: {MEC_KD: 0.45, MEC_GB: 0.35, HARMANLIK: 0.10, ERBAKAN: 0.10}}
+  yan_yol_akisi:        # Gökçe Sk. üzerinden K1'e katılan akış (S2'de çarpanla artar)
+    girisler: [GOKCE]
+    arac_saat: 120
+    uzerinden: yan_yol
+    hedefler: {MEC_GB: 0.55, MEC_KD: 0.30, MALIYE: 0.15}
+  arka_plan:            # randomTrips.py ile mahalle içi rastgele yolculuklar
+    # Tam ağda (harita.ag_tam) üretilip rotalanır, sonra sadeleştirilmiş ağa izdüşürülür: her aracın rotasının
+    # korunan yollar üzerindeki en uzun kesintisiz parçası alınır (ör. bir yan sokaktan MEC'e girip başka bir yan
+    # sokağa sapan araç, MEC'teki kesimi boyunca simüle edilir). Korunan yollara hiç girmeyen araçlar çıkarılır.
+    arac_saat: 120
+    min_mesafe: 250
+    kenar_carpani: 5    # fringe-factor: girişlerin ağ kenarından başlama eğilimi
+
+# ---------------------------------------------------------------------
+# Senaryolar (aynı ağ, aynı sinyal planı; farklı talep / kapasite)
+# carpanlar: [başlangıç_s, bitiş_s, çarpan] zaman pencereleri
+# ---------------------------------------------------------------------
+senaryolar:
+  S1:
+    klasor: S1_normal
+    ad: "S1 - Normal trafik (baz senaryo)"
+    genel_carpan: 1.0
+    giris_carpanlari: {}
+    yan_yol_carpani: 1.0
+    yeniden_rotalama_orani: 0.0
+    serit_kapatma: null
+  S2:
+    klasor: S2_yuksek_yogunluk
+    ad: "S2 - Yüksek yoğunluk (ana yönde ani talep artışı + yan yoldan yüksek katılım)"
+    genel_carpan: 1.05
+    giris_carpanlari:       # zirve etkisi: 600-2700 s arasında ani artış
+      MEC_GB:    [[0, 600, 1.0], [600, 2700, 1.6], [2700, 3600, 1.3]]
+      MEC_KD:    [[0, 600, 1.0], [600, 2700, 1.4], [2700, 3600, 1.2]]
+      MALIYE:    [[0, 600, 1.0], [600, 2700, 1.6], [2700, 3600, 1.2]]
+      ZUBEYDE_D: [[0, 600, 1.0], [600, 2700, 1.4], [2700, 3600, 1.1]]
+    yan_yol_carpani: 3.0    # Gökçe Sk. katılımı 100 -> 300 araç/saat
+    yeniden_rotalama_orani: 0.0   # sade ağda alternatif güzergâh yok; araçlar rota dosyasındaki rotayı izler (PDF 7: aynı rota dosyaları)
+    serit_kapatma: null
+  S3:
+    klasor: S3_kapasite_azalmasi
+    ad: "S3 - Kapasite azalması (K3 güneybatı yaklaşımı, Milli Egemenlik Cd. sağ şerit kapalı)"
+    genel_carpan: 1.0       # talep S1 ile aynı: fark yalnızca kapasite azalmasından gelir
+    giris_carpanlari: {}
+    yan_yol_carpani: 1.0
+    yeniden_rotalama_orani: 0.0   # sade ağda alternatif güzergâh yok; araçlar rota dosyasındaki rotayı izler (PDF 7: aynı rota dosyaları)
+    serit_kapatma:
+      # Koridorun ana girişi (MEC kuzeydoğu yönü) K3 durma çizgisine kadar 2 -> 1 şerit. Bu kesime yan sokak
+      # bağlanmaz ve sol şerit hem düz hem sola dönüşü taşır: hiçbir hareket kaybolmaz, yalnızca kapasite düşer.
+      # (Aday kapatmalar denendi: kavşaklar arası orta kesim etkisiz; K2 yaklaşımları yan sokak/dönüş kaybettiriyor.)
+      aciklama: "Milli Egemenlik Cd. kuzeydoğu yönü, K3 yaklaşımı (son ~188 m) sağ şerit kapalı - yol çalışması"
+      seritler: ["89795741#1_0", "89795741#2_0"]
+      etkilenen_kavsak: K3    # doğrulamada etkinin ölçüldüğü kavşak
+      baslangic: 600
+      bitis: 3600
+      hiz_siniri_kmh: 30      # çalışma bölgesinde açık şeride geçici hız sınırı (km/sa)
+      onceden_bilgi_s: 300    # kapatmadan bu kadar önce yola çıkanlar da kapatmayı bilerek rota seçer

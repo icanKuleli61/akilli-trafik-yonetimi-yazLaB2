@@ -1,0 +1,40 @@
+<?xml version='1.0' encoding='utf-8'?>
+<configuration>
+    <input>
+        <net-file value="../../../haritalar/secilen_bolge/adapazari_uc_kavsak_sade.net.xml" />
+        <route-files value="../../rotalar/S1_normal/S1_normal_t42.rou.xml" />
+        <additional-files value="../../araclar/arac_tipleri.add.xml,../../trafik_isiklari/sabit_zamanli.add.xml,../../gorunum/arka_plan_sade.poly.xml,../../gorunum/kavsak_etiketleri.add.xml,senaryo_etiketi.add.xml" />
+    </input>
+    <time>
+        <begin value="0" />
+        <end value="4500" />
+        <step-length value="1.0" />
+    </time>
+    <output>
+        <tripinfo-output value="../../../sonuclar/S1_normal/gui/tripinfo.xml" />
+        <summary-output value="../../../sonuclar/S1_normal/gui/ozet.xml" />
+        <tripinfo-output.write-unfinished value="true" />
+    </output>
+    <processing>
+        <time-to-teleport value="300" />
+        <ignore-route-errors value="true" />
+    </processing>
+    <routing>
+        <device.rerouting.probability value="0.0" />
+        <device.rerouting.period value="60" />
+    </routing>
+    <emissions>
+        <device.emissions.probability value="1" />
+    </emissions>
+    <random_number>
+        <seed value="42" />
+    </random_number>
+    <report>
+        <no-step-log value="true" />
+        <duration-log.statistics value="true" />
+    </report>
+    <gui_only>
+        <gui-settings-file value="../../gorunum/gui_ayarlari.xml" />
+        <start value="true" />
+    </gui_only>
+</configuration>

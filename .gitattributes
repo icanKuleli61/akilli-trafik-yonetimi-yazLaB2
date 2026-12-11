@@ -1,0 +1,7 @@
+# Satır sonları: depoda LF, Windows başlatıcıları her bilgisayarda CRLF (cmd.exe goto/etiketleri için)
+* text=auto
+*.bat text eol=crlf
+*.png binary
+*.jpeg binary
+*.jpg binary
+*.pdf binary

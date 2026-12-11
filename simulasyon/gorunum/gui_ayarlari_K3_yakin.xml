@@ -1,0 +1,35 @@
+<viewsettings>
+
+    <scheme name="trafik_projesi">
+        <background backgroundColor="246,246,242" showGrid="0" gridXSize="100.00" gridYSize="100.00"/>
+        <edges laneEdgeMode="3" scaleMode="0" laneShowBorders="1" showBikeMarkings="1" showLinkDecals="1"
+               showLinkRules="1" showRails="1" hideConnectors="0" widthExaggeration="1.00" minSize="0.00"
+               showDirection="0" showSublanes="0" spreadSuperposed="0" edgeName_show="0" streetName_show="0"
+               internalEdgeName_show="0" cwaEdgeName_show="0" edgeValue_show="0">
+            <colorScheme name="by allowed speed (lanewise)" interpolated="0">
+                <entry color="208,208,204" threshold="0.00"/>
+                <entry color="60,60,60" threshold="11.00"/>
+            </colorScheme>
+        </edges>
+        <junctions junctionMode="2" drawShape="1" drawCrossingsAndWalkingareas="1" junctionSize_minSize="0.00"
+                   junctionSize_exaggeration="1.00" junctionID_show="0" junctionName_show="0" internalJunctionName_show="0"
+                   tlsPhaseIndex_show="0" tlsPhaseName_show="1" tlsPhaseName_size="52.00" tlsPhaseName_color="0,40,110"
+                   tlsPhaseName_bgColor="255,255,255,215" tlsPhaseName_constantSize="1" tlsPhaseName_onlySelected="0"
+                   drawLinkTLIndex_show="1" drawLinkTLIndex_size="60.00" drawLinkTLIndex_color="150,0,150"
+                   drawLinkTLIndex_bgColor="255,255,255,220" drawLinkTLIndex_constantSize="1" drawLinkTLIndex_onlySelected="0">
+            <colorScheme name="by type"><entry color="60,60,60" name="traffic_light"/><entry color="60,60,60" name="traffic_light_unregulated"/><entry color="60,60,60" name="traffic_light_right_on_red"/><entry color="208,208,204" name="priority"/><entry color="208,208,204" name="priority_stop"/><entry color="208,208,204" name="right_before_left"/><entry color="208,208,204" name="left_before_right"/><entry color="208,208,204" name="allway_stop"/><entry color="208,208,204" name="zipper"/><entry color="208,208,204" name="dead_end"/><entry color="208,208,204" name="unregulated"/><entry color="208,208,204" name="rail_signal"/><entry color="208,208,204" name="rail_crossing"/><entry color="208,208,204" name="district"/></colorScheme>
+        </junctions>
+        <vehicles vehicleMode="0" vehicleQuality="2" vehicle_minSize="1.00" vehicle_exaggeration="1.20"
+                  vehicle_constantSize="0" showBlinker="1" drawMinGap="0" drawBrakeGap="0" vehicleName_show="0">
+            <colorScheme name="given vehicle/type/route color"><entry color="yellow"/></colorScheme>
+        </vehicles>
+        <pois poiTextParam="etiket" poi_exaggeration="1.00" poi_minSize="0.00" poi_constantSize="0" poiDetail="16"
+              poiName_show="0" poiType_show="0" poiText_show="1" poiText_size="56.00" poiText_color="0,0,0"
+              poiText_bgColor="255,255,255,230" poiText_constantSize="1" poiText_onlySelected="0">
+            <colorScheme name="given POI color"><entry color="red"/></colorScheme>
+        </pois>
+    </scheme>
+
+    <delay value="80"/>
+    <viewport zoom="900" x="302.3" y="417.5" angle="-52.8"/>
+</viewsettings>

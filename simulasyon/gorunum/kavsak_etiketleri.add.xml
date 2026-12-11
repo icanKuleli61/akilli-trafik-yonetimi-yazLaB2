@@ -1,0 +1,19 @@
+<?xml version='1.0' encoding='utf-8'?>
+<additional>
+    <!-- Görsel metin etiketleri (senaryo_hazirla.py): simülasyonu etkilemez -->
+    <poi id="K1_etiket" name="K1  ·  Gökçe Sk." type="kavsak" color="0,0,0,0" layer="12" x="680.15" y="996.30" width="0.1" height="0.1">
+        <param key="etiket" value="K1  ·  Gökçe Sk." />
+    </poi>
+    <poi id="K2_etiket" name="K2  ·  Maliye Cd. / Harmanlık Sk." type="kavsak" color="0,0,0,0" layer="12" x="473.80" y="745.86" width="0.1" height="0.1">
+        <param key="etiket" value="K2  ·  Maliye Cd. / Harmanlık Sk." />
+    </poi>
+    <poi id="K3_etiket" name="K3  ·  Zübeyde Hanım Cd. / Erbakan Blv." type="kavsak" color="0,0,0,0" layer="12" x="261.16" y="448.72" width="0.1" height="0.1">
+        <param key="etiket" value="K3  ·  Zübeyde Hanım Cd. / Erbakan Blv." />
+    </poi>
+    <poi id="baslik" name="Adapazarı (Sakarya) - Milli Egemenlik Caddesi  —  gerçek yol ağı (OpenStreetMap)" type="baslik" color="0,0,0,0" layer="12" x="359.26" y="807.01" width="0.1" height="0.1">
+        <param key="etiket" value="Adapazarı (Sakarya) - Milli Egemenlik Caddesi  —  gerçek yol ağı (OpenStreetMap)" />
+    </poi>
+    <poi id="lejant" name="Araçlar:  beyaz = otomobil  |  mavi = hafif ticari  |  turuncu = ağır vasıta" type="lejant" color="0,0,0,0" layer="12" x="662.01" y="577.36" width="0.1" height="0.1">
+        <param key="etiket" value="Araçlar:  beyaz = otomobil  |  mavi = hafif ticari  |  turuncu = ağır vasıta" />
+    </poi>
+</additional>
