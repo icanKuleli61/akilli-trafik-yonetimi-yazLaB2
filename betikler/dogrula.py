@@ -11,7 +11,8 @@ Kontroller:
   8. S3'te kapasite azalmasının etkisi görülüyor mu?
 Çıktı: sonuclar/dogrulama_raporu.md ve sonuclar/grafikler/*.png
 
-Kullanım: python betikler/dogrula.py   (önce: python betikler/senaryo_calistir.py --senaryo hepsi)
+Kullanım: python betikler/dogrula.py   (önce: python betikler/ana.py --senaryo hepsi --kontrol sabit)
+Senaryo kontrolleri sabit zamanlı koşuları (sonuclar/<senaryo>/sabit/t<tohum>/) kullanır.
 """
 import math
 import os
@@ -23,7 +24,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from ortak import KOK, ayarlari_oku, sumo_araci, tam_yol  # noqa: E402
+from ortak import KOK, ayarlari_oku, kosu_dizini, sumo_araci, tam_yol  # noqa: E402
 import sumolib  # noqa: E402
 import traci  # noqa: E402
 from sinyal_planlari_olustur import catisma_matrisi, dogrula as plan_dogrula, fazlari_genislet  # noqa: E402
@@ -186,9 +187,9 @@ def senaryo_kontrolleri():
     tohum = ay["simulasyon"]["varsayilan_tohum"]
     oz = {}
     for sen, sc in ay["senaryolar"].items():
-        d = tam_yol(f"sonuclar/{sc['klasor']}/t{tohum}")
+        d = kosu_dizini(ay, sen, "sabit", tohum)
         if not os.path.exists(os.path.join(d, "tripinfo.xml")):
-            raise SystemExit(f"Önce senaryoları çalıştırın: python betikler/senaryo_calistir.py (eksik: {d})")
+            raise SystemExit(f"Önce senaryoları çalıştırın: python betikler/ana.py --senaryo hepsi --kontrol sabit (eksik: {d})")
         oz[sen] = kosu_ozeti(d)
     s1, s2, s3 = oz["S1"], oz["S2"], oz["S3"]
     tipler = defaultdict(int)
@@ -239,8 +240,8 @@ def grafikler():
     fig, eks = plt.subplots(len(K), 1, figsize=(12, 3.2 * len(K)), sharex=True)
     for ax, k in zip(eks.flat, K):
         for sen, sc in ay["senaryolar"].items():
-            x, y = kuyruk_zaman_serisi(tam_yol(f"sonuclar/{sc['klasor']}/t{tohum}"), k)
-            ax.plot(x, y, label=sen, color=renk[sen], lw=1.6)
+            x, y = kuyruk_zaman_serisi(kosu_dizini(ay, sen, "sabit", tohum), k)
+            ax.plot(x, y, label=sen, color=renk.get(sen), lw=1.6)
         kap = ay["senaryolar"]["S3"]["serit_kapatma"]
         ax.axvspan(kap["baslangic"] / 60, kap["bitis"] / 60, color=renk["S3"], alpha=0.06)
         ax.set_title(f"{k} – {ay['kavsaklar'][k]['ad']}", fontsize=10)

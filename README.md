@@ -1,10 +1,138 @@
-# Gerçek Zamanlı Büyük Veri Tabanlı Adaptif Trafik Sinyal Kontrol Sistemi — 1. Aşama: SUMO Simülasyon Ortamı
+# Gerçek Zamanlı Büyük Veri Tabanlı Adaptif Trafik Sinyal Kontrol Sistemi — SUMO Simülasyon Ortamı
 
 Gerçek bir şehir yol ağı (OpenStreetMap) üzerinde **birbirine bağlı 3 sinyalize kavşak** (K1, K2, K3),
-çalışan sabit zamanlı trafik ışıkları, üç araç tipi ve üç trafik senaryosu (S1, S2, S3) içeren SUMO ortamı.
+sabit zamanlı ve **eşik tabanlı adaptif** trafik ışığı kontrolü, üç araç tipi ve üç trafik senaryosu (S1, S2, S3)
+içeren SUMO ortamı. Bütün ayarlar `ayarlar/` klasöründeki **Python dosyalarındadır**.
 
-> Bu aşamada Kafka, Spark, ClickHouse, Grafana, eşik tabanlı adaptif kontrol ve MADQN / QMIX / MAPPO
-> **geliştirilmemiştir**; sonraki aşamalarda bu ortamın üzerine kurulacaktır.
+> Adaptif kontrol şu an Python + TraCI ile, tek süreç içinde çalışır (PDF §5'teki eşik mantığı).
+> Kafka, Spark, ClickHouse, Grafana ve Docker Compose **henüz geliştirilmemiştir**; MADQN / QMIX / MAPPO kapsam dışıdır
+> (PDF §2: makine öğrenmesi kullanılmayacak).
+
+## En hızlı yol
+
+```bash
+python betikler/ana.py --senaryo S1 --kontrol sabit      # S1, sabit zamanlı, tohum 42
+python betikler/ana.py --senaryo S2 --kontrol adaptif    # S2, adaptif kontrol
+python betikler/ana.py --deney                           # bütün deney: S1-S3 x sabit/adaptif x 3 tohum (~6 dk)
+```
+
+Sonuç tablosu: [`sonuclar/kontrol_karsilastirma.md`](sonuclar/kontrol_karsilastirma.md) (sabit ↔ adaptif, yüzde değişim).
+
+## Ayarlar: neyi nereden değiştiririm?
+
+Bütün ayarlar `ayarlar/` klasöründedir. Bir değeri değiştirip `python betikler/ana.py ...` çalıştırmak yeterlidir:
+rota dosyaları ve sinyal XML'leri gerekirse **kendiliğinden** yeniden üretilir ve doğrulanır (çakışan yeşil, eksik sarı,
+izin verilmeyen yeşil süresi varsa çalıştırma durur ve nedenini yazar). Ağ (yollar, kavşaklar, şeritler) değişmez.
+
+| Ne değiştirmek istiyorum? | Dosya | Örnek |
+|---|---|---|
+| Simülasyon süresi, tohumlar (seed) | `ayarlar/genel_ayarlar.py` | `"tohumlar": [42, 43, 44]`, `"bitis": 4500` |
+| Bir girişten saatte kaç araç gelir (geliş sıklığı) | `ayarlar/arac_ayarlari.py` → `AKISLAR` | `{"giris": "MEC_GB", "arac_saat": 650, ...}` → `800` |
+| Araçların nereye gideceği | `ayarlar/arac_ayarlari.py` → `AKISLAR[...]["hedefler"]` | `{"MEC_KD": 0.55, "ERBAKAN": 0.10, ...}` (toplam 1) |
+| Araç türü oranları | `ayarlar/arac_ayarlari.py` → `ARAC_KARISIMI` | `{"binek": 0.80, "hafif_ticari": 0.13, "agir_vasita": 0.07}` |
+| Araç türlerinin boyu / azami hızı | `simulasyon/araclar/arac_tipleri.add.xml` (SUMO dosyası) | `maxSpeed`, `length`, `accel` |
+| Bir senaryonun toplam araç sayısı | `ayarlar/senaryolar.py` → `"toplam_arac"` | S1: `None` → `2000` (bütün akışlar orantılı ölçeklenir) |
+| S2'de hangi girişte ne kadar yoğunluk | `ayarlar/senaryolar.py` → `S2["giris_carpanlari"]` | `"MALIYE": [[600, 2700, 1.6]]` → `2.5` (K2'ye giren Maliye Cd., 10.–45. dk) |
+| S2 yan yol (Gökçe Sk., K1) katılımı | `ayarlar/senaryolar.py` → `S2["yan_yol_carpani"]` | `3.0` |
+| S3'te hangi şerit, ne zaman kapalı | `ayarlar/senaryolar.py` → `S3["serit_kapatma"]` | `"seritler": ["89795741#1_0", "89795741#2_0"]`, `"baslangic": 600`, `"bitis": 3600` |
+| K1/K2/K3 sabit yeşil süreleri, ofset | `ayarlar/sinyal_ayarlari.py` → `PLANLAR` | K1 Gökçe `"sure": 23` → `33` (+ başka fazdan −10 s, döngü 100 s kalsın) |
+| Sarı, tümü kırmızı, min/max yeşil | `ayarlar/sinyal_ayarlari.py` | `SARI_SURE = 3`, `TUM_KIRMIZI_SURE = 2`, `MIN_YESIL = 5`, `MAX_YESIL = 60` |
+| Adaptif B/C planları | `ayarlar/adaptif_ayarlar.py` → `PLANLAR` | K3 `"B": [36, 12, 9, 7, 11]` (A ile aynı toplam) |
+| Adaptif kuyruk eşikleri, pencere, hysteresis | `ayarlar/adaptif_ayarlar.py` | `ESIKLER["K3"] = {"orta": 20, "yuksek": 26}`, `PENCERE_S = 100` |
+| Canlı veri (TraCI → JSON Lines) açık/kapalı, kayıt aralığı | `ayarlar/canli_veri_ayarlari.py` | `"etkin": True`, `"kayit_araligi_s": 5` |
+| Harita / kavşak tanımı | `ayarlar/harita_ayarlari.py` | Değiştirmeyin: ağın yeniden üretilmesi gerekir (`kurulum.py`) |
+
+Notlar:
+- **S3'te kapatılabilecek şeritlerin listesi** `ayarlar/senaryolar.py` dosyasının başında yazılıdır (her kavşağın
+  yaklaşım şeritleri). Tek şeritli bir yolun kapatılması (= yolun tamamen kapanması) reddedilir: sadeleştirilmiş
+  ağda alternatif güzergâh yoktur.
+- **`toplam_arac`** beklenen değerdir: gerçekleşen sayı tohuma göre ~%2 oynar (Poisson gelişler). Örnek: S1 için 2000
+  istendiğinde 3 tohumda 1933 / 1983 / 2028 araç; S2 için 3000 istendiğinde 3021 / 3010 / 2893 araç üretildi.
+- **Sinyal XML'lerini elle düzenlemeyin** (`simulasyon/trafik_isiklari/*.add.xml`): Python ayarlarından üretilir,
+  bir sonraki çalıştırmada üzerine yazılır.
+- `yapilandirma/ayarlar.yaml` **artık kullanılmıyor** (yalnızca geçişin denetimi için saklandı; Python ayarları bu
+  dosyadaki değerlerin birebir aynısıdır).
+
+## Çalıştırma: `betikler/ana.py`
+
+| Seçenek | Anlamı |
+|---|---|
+| `--senaryo S1\|S2\|S3\|hepsi` | çalıştırılacak senaryo (varsayılan: hepsi) |
+| `--kontrol sabit\|adaptif\|hepsi` | kontrol yöntemi (varsayılan: sabit) |
+| `--tohum 43` | tek tohum (varsayılan: `varsayilan_tohum` = 42) |
+| `--tum-tohumlar` | `genel_ayarlar.py`'deki bütün tohumlar (42, 43, 44) |
+| `--deney` | bütün senaryolar × iki kontrol × bütün tohumlar |
+| `--gui` | sumo-gui ile aç (adaptif kontrol GUI'de de çalışır) |
+
+Sonuçlar birbirinin üzerine yazılmaz:
+
+```
+sonuclar/<senaryo_klasoru>/<sabit|adaptif>/t<tohum>/
+    tripinfo.xml, ozet.xml, istatistik.xml, e2_kuyruk.xml   SUMO çıktıları
+    kosu_bilgisi.json        senaryo, kontrol, tohum, rota dosyası + MD5, rota/beklenen araç sayısı, adaptif özet
+    sinyal_kararlari.csv     (adaptif) her plan değişikliği: zaman, kavşak, eski/yeni plan, düzey, kuyruklar
+    pencere_olcumleri.csv    (adaptif) her pencerede kavşak kuyruğu, düzey, etkin ve hedef plan
+    canli_veri.jsonl         (sabit + adaptif) TraCI ile canlı E2 ölçümleri, aşağıya bakın
+```
+
+Örnek: `sonuclar/S1_normal/sabit/t42/`, `sonuclar/S1_normal/adaptif/t42/`, `sonuclar/S2_yuksek_yogunluk/adaptif/t43/`.
+Her çalıştırmanın sonunda diskteki bütün koşulardan şu tablolar yeniden üretilir:
+`sonuclar/metrik_ozeti.csv` (her koşu bir satır: senaryo, kontrol, tohum), `sonuclar/senaryo_karsilastirma.md`
+(sabit kontrolde S1/S2/S3) ve `sonuclar/kontrol_karsilastirma.md` (sabit ↔ adaptif).
+
+**Adil karşılaştırma:** Aynı senaryo ve tohumda sabit ve adaptif koşu aynı rota dosyasını (MD5 kaydedilir ve
+karşılaştırmada denetlenir), aynı SUMO tohumunu, aynı süreyi, aynı detektörleri ve aynı başlangıç planını kullanır.
+Adaptif kontrolcü hiç plan değiştirmezse iki koşunun çıktısı **bayt bayt aynıdır** (denendi).
+
+## Canlı veri toplama (TraCI → JSON Lines)
+
+`betikler/canli_veri.py`, ayarlar `ayarlar/canli_veri_ayarlari.py`. Sabit ve adaptif koşuların **ikisi de** aynı TraCI
+döngüsüyle çalışır. Her 5 simülasyon saniyesinde K1–K3'ün 22 E2 detektörünün (her giriş şeridi, durma çizgisinden
+geriye 150 m) anlık ölçümü `canli_veri.jsonl` dosyasına yazılır; her satır bir şerit (gerçek kayıt: S2 adaptif t42, K3, t = 2000 s):
+
+```json
+{"zaman_s": 2000.0, "duvar_saati": 1797077562.487533, "senaryo": "S2", "kontrol": "adaptif", "tohum": 42,
+ "kavsak": "K3", "serit": "89795741#2_1", "kenar": "89795741#2", "kol": "ana", "detektor": "E2_K3_89795741#2_1",
+ "program": "adaptif_B", "faz": 14, "arac_sayisi": 17, "duran_arac": 17, "kuyruk_arac": 17, "kuyruk_m": 149.0, "ort_hiz_ms": 0.0, "doluluk_yuzde": 71.321, "ort_bekleme_s": 27.35}
+```
+
+| Alan | TraCI kaynağı |
+|---|---|
+| `arac_sayisi`, `duran_arac` | `lanearea.getLastStepVehicleNumber`, `getLastStepHaltingNumber` |
+| `kuyruk_arac`, `kuyruk_m` | `lanearea.getJamLengthVehicle`, `getJamLengthMeters` |
+| `ort_hiz_ms` (araç yoksa `null`), `doluluk_yuzde` | `lanearea.getLastStepMeanSpeed`, `getLastStepOccupancy` |
+| `ort_bekleme_s` (araç yoksa `null`) | alandaki araçların `vehicle.getWaitingTime` ortalaması (o anki kesintisiz duruş süresi) |
+| `program`, `faz` | `trafficlight.getProgram`, `getPhase` |
+| `duvar_saati` | kaydın yazıldığı an (Unix zamanı; uçtan uca gecikme ölçümü için) |
+
+- Değerler o adımın **anlık** değeridir; pencereleme sonraki aşamada (Spark) yapılacak.
+- SUMO'nun tanımı gereği hız, doluluk, duran araç ve kuyruk adım **boyunca**, araç sayısı ve bekleme adım
+  **sonunda** alandaki araçlardan hesaplanır. Bu yüzden kayıtların ~%1'inde örneğin `arac_sayisi = 0` iken hız dolu
+  olabilir; değerler düzeltilmeden yazılır.
+- Toplayıcı yalnızca okuma yapar: canlı veri açıkken sabit ve adaptif koşuların sonuçları TraCI'sız koşularla
+  bayt bayt aynıdır (denendi). `"etkin": False` yapılırsa sabit kontrol eski yolla (TraCI'sız) çalışır.
+- Maliyet: bir koşu ~10–15 s uzar. 18 koşuluk deney ~6 dk sürer (önceden ~3.5 dk); dosyalar toplam ~130 MB'tır,
+  git'e girmez.
+
+## Adaptif kontrol nasıl çalışır?
+
+`betikler/adaptif_kontrol.py`, ayarlar `ayarlar/adaptif_ayarlar.py` (PDF §5):
+
+1. **Ölçüm (TraCI):** Her adımda her kavşağın giriş şeritlerindeki 150 m'lik E2 detektörlerinden duran araç sayısı
+   okunur; kollar `KOLLAR` ile "ana" (Milli Egemenlik Cd.) ve "yan" olarak toplanır.
+2. **Pencere:** Her `PENCERE_S` = 100 s'de (bir sinyal döngüsü) ortalama alınır → kavşak düzeyi düşük / orta / yüksek
+   (`ESIKLER`: "orta" ≈ S1'deki ortalama kuyruk, "yüksek" ≈ S1'deki pencerelerin %90'lık dilimi).
+3. **Karar:** "yüksek" `ARDISIK_PENCERE` = 2 kez üst üste → kuyruk ana caddede fazlaysa **B** (ana cadde ağırlıklı),
+   yan kollarda fazlaysa **C** (yan kol ağırlıklı). "düşük" 2 kez üst üste → **A** (baz = sabit plan). "orta" → plan
+   korunur (hysteresis). B ↔ C geçişi için `PLAN_SECIM_PAYI` = 1.25 kat fark gerekir. Bir kavşakta iki değişiklik
+   arasında en az `MIN_KONTROL_ARALIGI_S` = 200 s.
+4. **Uygulama:** Yeni plan döngü başında `traci.trafficlight.setProgram()` ile devreye girer. Faz 0'ın o ana kadar
+   geçen süresi yeni planın faz 0'ından düşülür: döngü 100 s kalır, kavşaklar arası ofset (koordinasyon) kaymaz.
+
+**Güvenlik:** A/B/C planları aynı faz durumlarını aynı sırayla kullanır, yalnızca yeşil süreleri farklıdır; döngüleri
+eşittir (100 s, ofset uyumu korunur). `sinyal_planlari_olustur.py` her planı çakışma matrisi, sarı geçişi ve
+min/max yeşil açısından doğrular. Çalışma sırasında her adımda çakışan yeşil sayılır (`kosu_bilgisi.json` →
+`calisma_aninda_cakisan_yesil`) ve plan geçişinde ışık durumunun değişmediği denetlenir.
 
 ## Hızlı başlangıç — SUMO-GUI'de açmak
 
@@ -100,18 +228,19 @@ Bu depo, mimarideki **"Gerçek Yol Ağı ve Senaryo"** ile **"SUMO / TraCI"** ku
 TrafficProject/
 ├── S1_GUI_ac.bat, S2_GUI_ac.bat, S3_GUI_ac.bat    sumo-gui başlatıcıları (üç kavşak görünümü)
 ├── GUI_gorunum_secerek_ac.bat      senaryo + görünüm (üç kavşak / K1 / K2 / K3 yakın) seçmeli başlatıcı
-├── yapilandirma/ayarlar.yaml       TÜM parametreler (harita, kavşaklar, sinyal planları, talep, senaryolar, görünüm)
+├── ayarlar/                        TÜM ayarlar (Python): genel, araç, senaryo, sinyal, adaptif, harita
+├── yapilandirma/ayarlar.yaml       ARTIK KULLANILMIYOR (geçiş denetimi için saklandı)
 ├── haritalar/secilen_bolge/        OSM ham verisi, kırpılmış OSM, tam ağ (adapazari_uc_kavsak.net.xml),
 │                                   simülasyon ağı (adapazari_uc_kavsak_sade.net.xml), binalar (.poly.xml),
 │                                   yol tipleri (.typ.xml), harita_bilgisi.md
 ├── simulasyon/
 │   ├── araclar/                    arac_tipleri.add.xml (binek, hafif_ticari, agir_vasita)
-│   ├── trafik_isiklari/            sabit_zamanli.add.xml (K1–K3 faz planları)
+│   ├── trafik_isiklari/            sabit_zamanli.add.xml (K1–K3 sabit plan), adaptif_planlar.add.xml (A/B/C) — üretilir
 │   ├── rotalar/<senaryo>/          tohum başına rota dosyaları (*_t42/43/44.rou.xml)
 │   ├── gorunum/                    gui_ayarlari.xml (üç kavşak), gui_ayarlari_K1/K2/K3_yakin.xml, kavsak_etiketleri.add.xml (metin etiketleri)
 │   └── senaryolar/<senaryo>/       <senaryo>.sumocfg, senaryo_etiketi.add.xml (+ S3: serit_kapatma.add.xml)
 ├── betikler/                       Python betikleri (aşağıda)
-├── sonuclar/                       raporlar (*.md), metrik_ozeti.csv, grafikler/; koşu çıktıları <senaryo>/ altına yazılır (depoda değil)
+├── sonuclar/                       raporlar (*.md), metrik_ozeti.csv, grafikler/; koşu çıktıları <senaryo>/<kontrol>/t<tohum>/ (depoda değil)
 ├── ekran_goruntuleri/              sumo-gui anlık görüntüleri
 └── hocanin_isterleri/              proje belgeleri (aşağıda)
 ```
@@ -128,8 +257,7 @@ bütün yollar proje köküne göredir, internet bağlantısı gerekmez.
 3. Simülasyonu açın: Windows'ta `S1_GUI_ac.bat`, `S2_GUI_ac.bat`, `S3_GUI_ac.bat`; Linux/macOS'ta
    `sumo-gui -c simulasyon/senaryolar/S1_normal/S1_normal.sumocfg` (S2, S3 için tablodaki komutlar).
 4. Metrikleri ve doğrulamayı üretmek için (koşu çıktıları depoda değildir, ~40 MB):
-   `python betikler/senaryo_calistir.py --senaryo hepsi --tum-tohumlar`, ardından `python betikler/dogrula.py`
-   ve `python betikler/sinyal_dogrula.py`.
+   `python betikler/ana.py --deney`, ardından `python betikler/dogrula.py` ve `python betikler/sinyal_dogrula.py`.
 
 Not: Rota dosyaları depodadır; sabit zamanlı ve adaptif kontrol **aynı** rota dosyalarıyla karşılaştırılacaktır.
 Klonlamada dosya tarihleri değiştiği için betikler rotaları aynı tohumla yeniden üretebilir; aynı SUMO sürümüyle
@@ -140,12 +268,12 @@ yeniden üretilir. Ayrıntı: [`sonuclar/proje_temizlik_raporu.md`](sonuclar/pro
 
 ## Kurulum ve yeniden üretim
 
-Gereksinimler: SUMO 1.28 (`SUMO_HOME` tanımlı), Python 3.10+, `pip install -r requirements.txt`.
+Gereksinimler: SUMO 1.28 (`SUMO_HOME` tanımlı), Python 3.10+, `pip install -r requirements.txt` (yalnızca matplotlib).
 Ham OSM verisi depoda olduğu için `kurulum.py` internetten indirme yapmaz.
 
 ```bash
 python betikler/kurulum.py                                    # OSM -> ağ -> sinyal planları -> senaryolar -> harita bilgisi
-python betikler/senaryo_calistir.py --senaryo hepsi --tum-tohumlar   # 3 senaryo x 3 tohum, metrik tablosu
+python betikler/ana.py --deney                                # 3 senaryo x sabit/adaptif x 3 tohum, tablolar
 python betikler/dogrula.py                                    # 10 maddelik doğrulama + kuyruk grafiği
 python betikler/osm_dogrula.py                                # SUMO ağı ↔ ham OSM verisi karşılaştırması
 python betikler/sinyal_dogrula.py                             # K1–K3 sinyal ve çakışma testi (S1, S2, S3)
@@ -157,22 +285,25 @@ python betikler/ekran_goruntusu_al.py                         # sumo-gui ekran g
 | `osm_indir.py` | Overpass'tan OSM verisi (dosya varsa indirmez) |
 | `osm_kirp.py` | OSM'yi alan kutusuna kırpar (ham veri değişmez) |
 | `ag_olustur.py` | netconvert (koridor çokgeni, OSM sinyalleri), K3 düğüm birleştirme, U dönüşü kaldırma, K1–K3 adlandırma, polyconvert |
-| `sinyal_planlari_olustur.py` | Faz planlarını yazar; **çakışan hareketlere aynı anda yeşil verilmediğini** ağın çakışma matrisinden doğrular |
+| `ana.py` | **Ana çalıştırma betiği**: senaryo × kontrol × tohum, sinyal/rota güncelliği, sonuç tabloları |
+| `adaptif_kontrol.py` | Eşik tabanlı adaptif kontrolcü (TraCI): ölçüm, pencere, düzey, plan seçimi, güvenlik denetimi |
+| `sinyal_planlari_olustur.py` | Sabit planı ve adaptif A/B/C planlarını yazar; **çakışan hareketlere aynı anda yeşil verilmediğini**, sarı geçişlerini ve min/max yeşili doğrular |
 | `ag_sadelestir.py` | Tam ağdan simülasyon ağı (K1–K3 koridoru ve kolları) + geometri / bağlantı / linkIndex doğrulaması |
-| `talep_olustur.py` | Tohumlu Poisson talebi + yan yol akışı + randomTrips arka plan (tam ağda üretilip sade ağa izdüşürülür) → duarouter |
+| `talep_olustur.py` | Tohumlu Poisson talebi + yan yol akışı + randomTrips arka plan (tam ağda üretilip sade ağa izdüşürülür) → duarouter; `toplam_arac` ölçeği |
 | `senaryo_hazirla.py` | .sumocfg, detektörler, S3 kapatma, GUI görünümü, başlatıcılar |
-| `senaryo_calistir.py` | Senaryoları komut satırından (`sumo`) ya da `--gui` ile çalıştırır, metrikleri özetler |
+| `senaryo_calistir.py` | Tek koşuyu çalıştırır (`ana.py` kullanır); eski komutlar da çalışır (sabit kontrol) |
+| `sonuclari_ozetle.py` | Diskteki bütün koşulardan metrik tablosu ve sabit ↔ adaptif karşılaştırması |
 | `dogrula.py` | Doğrulama raporu ve grafik |
 | `sinyal_dogrula.py` | K1–K3 sinyal testi: faz başına yeşil hareketler, çalışma anında çakışan yeşil, kırmızıda geçiş, kavşak içi çarpışma (S1–S3) |
 | `osm_dogrula.py` | Gerçek konum / OSM doğrulama raporu (`sonuclar/osm_dogrulama_raporu.md`) |
 
-Parametreler kod içine gömülü değildir; başka bir ağ için `yapilandirma/ayarlar.yaml` uyarlanır.
+Parametreler kod içine gömülü değildir; hepsi `ayarlar/` klasöründeki Python dosyalarındadır (yukarıdaki tablo).
 
 ## Trafik ışıkları (sabit zamanlı, çakışmasız, döngü 100 s)
 
 Kural: **aynı anda yeşil yanan iki hareket ne kesişir ne de aynı çıkış şeridine birleşir.** İzinli (karşı akışa yol
 vererek) sola dönüş yoktur; sola dönüşler korumalı fazda geçer. Her yeşilin ardından 3 s sarı ve 2 s güvenlik geçişi
-(biten yönler kırmızı) gelir. Fazlar `yapilandirma/ayarlar.yaml` içinde "yeşil bağlantı kümeleri" olarak yazılır;
+(biten yönler kırmızı) gelir. Fazlar `ayarlar/sinyal_ayarlari.py` içinde "yeşil bağlantı kümeleri" olarak yazılır;
 `sinyal_planlari_olustur.py` sarı/güvenlik geçişlerini ekler ve planı ağın çakışma matrisiyle doğrular.
 
 | Kavşak | Ana fazlar (yeşil süre) | Ofset |
@@ -207,12 +338,12 @@ rotalama kapalıdır: araçlar rota dosyasındaki rotayı izler, böylece sabit 
 dosyalarıyla karşılaştırılabilir (PDF bölüm 7).
 Aynı tohum aynı talebi üretir (S3 talebi S1 ile birebir aynıdır).
 
-## Senaryolar (aynı ağ, aynı sinyal planı)
+## Senaryolar (aynı ağ, aynı sinyal planları; ayarlar: `ayarlar/senaryolar.py`)
 
 | Senaryo | Tanım |
 |---|---|
 | **S1** Normal | Baz talep, dengeli akış, olağan kuyruklar. |
-| **S2** Yüksek yoğunluk | 10.–45. dk arasında MEC iki ucunda ×1.6 / ×1.4, Maliye ×1.6, Zübeyde ×1.4; Gökçe Sk. yan yol katılımı ×3; genel ×1.05. |
+| **S2** Yüksek yoğunluk | 10.–45. dk arasında MEC iki ucunda ×1.6 / ×1.4, Maliye ×1.6, Zübeyde ×1.4; Gökçe Sk. yan yol katılımı ×3 (120 → 360 araç/sa); genel ×1.05. |
 | **S3** Kapasite azalması | S1 talebi + 10.–60. dk arasında K3'ün güneybatı yaklaşımında (MEC kuzeydoğu yönü, son ~188 m) **sağ şerit kapalı**, çalışma bölgesinde 30 km/sa sınırı. Kapatma önceden duyurulmuş kabul edilir (rerouter + kapatmayı bilen rota hesabı); sade ağda bu yaklaşımı atlatan bir yol olmadığı için araçlar açık şeride geçer. |
 
 ## Test ve doğrulama sonuçları
@@ -264,9 +395,38 @@ fark ve nedeni [`sonuclar/sinyal_duzenleme_raporu.md`](sonuclar/sinyal_duzenleme
 
 Kuyruk zaman serileri: `sonuclar/grafikler/kavsak_kuyruklari_S1_S2_S3.png`.
 
+### Sabit zamanlı ↔ adaptif kontrol (3 tohum ortalaması)
+
+`python betikler/ana.py --deney` (12.12.2026). Aynı rota dosyaları ve aynı tohumlar. Tam tablo:
+[`sonuclar/kontrol_karsilastirma.md`](sonuclar/kontrol_karsilastirma.md).
+
+| Metrik | S1 sabit → adaptif | S2 sabit → adaptif | S3 sabit → adaptif |
+|---|---|---|---|
+| Ort. bekleme (s, ağ içinde) | 59.4 → 57.9 (−2.5%) | 196.6 → 161.9 (**−17.7%**) | 78.5 → 86.0 (+9.6%) |
+| Ort. giriş gecikmesi (s, ağa girmeden önce) | 0.5 → 0.5 | 98.7 → 51.5 (**−47.8%**) | 194.1 → 174.8 (−9.9%) |
+| Ort. seyahat süresi (s) | 152.8 → 151.2 | 337.8 → 291.3 (**−13.7%**) | 181.3 → 190.0 (+4.8%) |
+| Throughput (araç/sa) | 2223 → 2225 | 2778 → 2950 (+6.2%) | 1976 → 1983 |
+| Ağa hiç giremeyen araç | 0 → 0 | 48.0 → 4.7 | 14.0 → 4.0 |
+| Plan değişikliği (koşu başına) | 2–4 | 13–15 | 2–10 |
+| Çalışma anında çakışan yeşil | 0 | 0 | 0 |
+
+- **S1:** adaptif kontrol çoğunlukla A (baz) planında kalır; fark ihmal edilebilir. Beklenen davranış budur.
+- **S2:** belirgin iyileşme (bekleme, seyahat süresi, giriş gecikmesi, throughput).
+- **S3:** karışık. K3'e verilen ek yeşil (B planı) ağa giren araç sayısını artırır: giriş gecikmesi −10%, ağa
+  giremeyen araç 14 → 4.0; ama bu araçlar ağ içinde K3 kuyruğuna eklendiği için ağ içi bekleme +10% artar. Araç başına
+  toplam gecikme (bekleme + giriş gecikmesi) 272.6 → 260.8 s (−4%). Eşikler S3'e göre ayarlanmadı (bkz.
+  `ayarlar/adaptif_ayarlar.py` → `ESIKLER` seçim kuralı).
+
+
 Hocanın isterlerine göre madde madde durum, OSM doğrulaması ve görsel değerlendirme: [`sonuclar/degerlendirme_raporu.md`](sonuclar/degerlendirme_raporu.md) ve [`sonuclar/osm_dogrulama_raporu.md`](sonuclar/osm_dogrulama_raporu.md).
 
 ## Bilinen sınırlamalar
+
+- **Adaptif kontrol şu an tek süreçtir (TraCI).** PDF §4'teki Kafka → Spark → ayrı karar servisi mimarisi henüz yok;
+  karar mantığı (`adaptif_kontrol.py`) bu servislere taşınacak biçimde ayrı tutuldu. Uçtan uca gecikme ölçülmüyor.
+- **Bekleme süresi ağa giriş gecikmesini içermez.** S2/S3'te araçların bir kısmı giriş şeridi dolu olduğu için ağın
+  dışında bekler (S3'te kapatılan `89795741#1` aynı zamanda MEC güneybatı giriş kenarıdır). Bu yüzden tablolarda
+  `ort_giris_gecikmesi_s` ve `giremeyen_arac` ayrıca raporlanır; karşılaştırmada ikisi birlikte okunmalıdır.
 
 - **S3 etkisi belirgin ama yereldir.** Kapatılan yaklaşımda K3 ortalama kuyruğu S1'e göre +%36 (19.4 → 26.4 araç), tepe kuyruk detektör sınırına (150 m) ulaşıyor; ağ ortalamasında bekleme +%31, seyahat süresi +%18.
   - Denenip bırakılan kapatma yerleri: kavşaklar arası orta kesim etkisiz kaldı. K2 yaklaşımları ise yan sokakları veya dönüşleri kapattığı için uygun değildi.

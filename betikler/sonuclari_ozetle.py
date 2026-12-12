@@ -3,13 +3,19 @@
 Metrikler (hocanın 8. bölümündeki trafik metrikleri):
   bekleme süresi, kuyruk uzunluğu, seyahat süresi, throughput, ortalama hız, duruş sayısı,
   ayrıca CO2 emisyonu ve ışınlanma (kilitlenme) sayısı.
-Isınma süresi (yapilandirma: simulasyon.isinma_suresi) öncesinde kalkan araçlar ortalamalara katılmaz.
+  ayrıca CO2 emisyonu, ışınlanma (kilitlenme) sayısı, ağa giriş gecikmesi ve ağa hiç giremeyen araç sayısı.
+Isınma süresi (ayarlar/genel_ayarlar.py: isinma_suresi) öncesinde kalkan araçlar ortalamalara katılmaz.
+
+Çıktılar (betikler/ana.py her çalıştırmada diskteki bütün koşulardan yeniden üretir):
+  sonuclar/metrik_ozeti.csv            her koşu bir satır (senaryo, kontrol, tohum)
+  sonuclar/senaryo_karsilastirma.md    sabit zamanlı kontrolde S1 / S2 / S3 (tohum ortalaması ± std)
+  sonuclar/kontrol_karsilastirma.md    her senaryoda sabit ve adaptif kontrol, yüzde değişim
 
 Kullanım:
   python betikler/sonuclari_ozetle.py                 # sonuclar/ altındaki tüm koşular
-  python betikler/sonuclari_ozetle.py sonuclar/S1_normal/t42
 """
 import csv
+import json
 import glob
 import os
 import statistics
@@ -26,13 +32,16 @@ TALEP = ay["simulasyon"]["talep_suresi"]
 
 def tripinfo_ozeti(yol):
     n = tamam = 0
-    sure, bekleme, durus, hiz, co2 = [], [], [], [], 0.0
+    sure, bekleme, durus, hiz, co2, giris = [], [], [], [], 0.0, []
     varis_pencere = 0
     for _, el in ET.iterparse(yol):
         if el.tag != "tripinfo":
             continue
         n += 1
         kalkis = float(el.get("depart"))
+        gecikme = float(el.get("departDelay", 0))
+        if kalkis - gecikme >= ISINMA:          # planlanan kalkışı ısınmadan sonra olanlar
+            giris.append(gecikme)
         bitmedi = el.get("arrival") in (None, "-1", "-1.00") or float(el.get("arrival", -1)) < 0
         if not bitmedi:
             tamam += 1
@@ -55,6 +64,8 @@ def tripinfo_ozeti(yol):
         "ort_durus_sayisi": ort(durus), "ort_hiz_kmh": ort(hiz) * 3.6,
         "throughput_arac_saat": varis_pencere * 3600.0 / (TALEP - ISINMA),
         "co2_toplam_kg": co2 / 1e6, "co2_arac_basi_g": (co2 / 1e3 / n) if n else 0,
+        # ağa giriş gecikmesi: araç, giriş şeridi dolu olduğu için ağın dışında bekledi (bekleme süresine dahil değil)
+        "ort_giris_gecikmesi_s": ort(giris),
     }
 
 
@@ -86,6 +97,14 @@ def e2_ozeti(yol):
     return sonuc
 
 
+def kosu_bilgisi(dizin):
+    yol = os.path.join(dizin, "kosu_bilgisi.json")
+    if not os.path.exists(yol):
+        return {}
+    with open(yol, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def isinlanma(yol):
     if not os.path.exists(yol):
         return float("nan")
@@ -97,6 +116,10 @@ def isinlanma(yol):
 
 def kosu_ozeti(dizin):
     o = tripinfo_ozeti(os.path.join(dizin, "tripinfo.xml"))
+    bilgi = kosu_bilgisi(dizin)
+    o["bilgi"] = bilgi
+    # rota dosyasında olup simülasyon bitene kadar ağa hiç giremeyen araçlar (tripinfo'da yer almazlar)
+    o["giremeyen_arac"] = bilgi["rota_arac_sayisi"] - o["arac_sayisi"] if "rota_arac_sayisi" in bilgi else float("nan")
     o["isinlanma"] = isinlanma(os.path.join(dizin, "istatistik.xml"))
     e2 = os.path.join(dizin, "e2_kuyruk.xml")
     o["kavsaklar"] = e2_ozeti(e2) if os.path.exists(e2) else {}
@@ -104,16 +127,26 @@ def kosu_ozeti(dizin):
 
 
 ANA_METRIKLER = ["arac_sayisi", "tamamlanma_orani_%", "ort_seyahat_suresi_s", "ort_bekleme_suresi_s",
-                 "ort_durus_sayisi", "ort_hiz_kmh", "throughput_arac_saat", "co2_arac_basi_g", "isinlanma"]
+                 "ort_durus_sayisi", "ort_hiz_kmh", "throughput_arac_saat", "co2_arac_basi_g", "isinlanma",
+                 "ort_giris_gecikmesi_s", "giremeyen_arac"]
+# Karşılaştırmada "küçük daha iyi" olan metrikler (yüzde değişimin işareti için)
+KUCUK_IYI = {"ort_seyahat_suresi_s", "ort_bekleme_suresi_s", "ort_durus_sayisi", "co2_arac_basi_g", "isinlanma",
+             "ort_giris_gecikmesi_s", "giremeyen_arac", "K1_ort_kuyruk", "K2_ort_kuyruk", "K3_ort_kuyruk"}
 
 
 def tablo_yaz(ozetler, cikti_csv=None):
     satirlar = []
     for ad, o in ozetler.items():
-        s = {"kosu": ad, **{m: o[m] for m in ANA_METRIKLER}}
+        b = o.get("bilgi", {})
+        s = {"kosu": ad, "senaryo": b.get("senaryo", ""), "kontrol": b.get("kontrol", ""), "tohum": b.get("tohum", ""),
+             **{m: o[m] for m in ANA_METRIKLER}}
+        if b.get("kontrol") == "adaptif":
+            s["plan_degisikligi"] = b.get("adaptif", {}).get("plan_degisikligi")
         for k, v in o["kavsaklar"].items():
             s[f"{k}_ort_kuyruk"] = v["ort_kuyruk_arac"]
             s[f"{k}_max_kuyruk_m"] = v["max_kuyruk_m"]
+            s[f"{k}_ort_hiz_kmh"] = v["ort_hiz_kmh"]
+            s[f"{k}_ort_doluluk_%"] = v["ort_doluluk_%"]
         satirlar.append(s)
     basliklar = list(dict.fromkeys(k for s in satirlar for k in s))
     if cikti_csv:
@@ -124,31 +157,106 @@ def tablo_yaz(ozetler, cikti_csv=None):
     for s in satirlar:
         print(f"\n[{s['kosu']}]")
         print("  " + "  ".join(f"{m}={s[m]:.1f}" if isinstance(s[m], float) else f"{m}={s[m]}" for m in ANA_METRIKLER))
-        print("  " + "  ".join(f"{k}={s[k]:.1f}" for k in basliklar if k[:1] == "K" and k[1:2].isdigit() and k in s))
+        print("  " + "  ".join(f"{k}={s[k]:.1f}" for k in basliklar if k[:1] == "K" and k[1:2].isdigit() and k in s
+                               and k.endswith(("_ort_kuyruk", "_max_kuyruk_m"))))
     return satirlar
 
 
-if __name__ == "__main__":
-    dizinler = sys.argv[1:] or sorted(d for d in glob.glob(os.path.join(KOK, "sonuclar", "S*", "t*")) if os.path.isdir(d))
-    ozet = {os.path.relpath(d, os.path.join(KOK, "sonuclar")).replace("\\", "/"): kosu_ozeti(d) for d in dizinler}
-    tablo_yaz(ozet, os.path.join(KOK, "sonuclar", "metrik_ozeti.csv"))
+def tum_kosular():
+    """Diskteki bütün koşular (sonuclar/<klasör>/<kontrol>/t<tohum>/kosu_bilgisi.json) -> {"S1 sabit t42": özet}.
+    Sıra: ayarlardaki senaryo sırası, sabit önce, tohum."""
+    sonuc = {}
+    for yol in glob.glob(os.path.join(KOK, "sonuclar", "*", "*", "t*", "kosu_bilgisi.json")):
+        d = os.path.dirname(yol)
+        b = kosu_bilgisi(d)
+        if b.get("senaryo") in ay["senaryolar"] and os.path.exists(os.path.join(d, "tripinfo.xml")):
+            sonuc[(list(ay["senaryolar"]).index(b["senaryo"]), b["kontrol"] != "sabit", b["tohum"])] = (
+                f"{b['senaryo']} {b['kontrol']} t{b['tohum']}", d)
+    return {ad: kosu_ozeti(d) for _, (ad, d) in sorted(sonuc.items())}
+
+
+def tumunu_ozetle(sessiz=False):
+    """Diskteki bütün koşulardan metrik tablosunu ve karşılaştırma raporlarını yeniden üretir."""
+    ozet = tum_kosular()
+    if not ozet:
+        print("Özetlenecek koşu yok (önce: python betikler/ana.py).")
+        return ozet
+    if not sessiz:
+        tablo_yaz(ozet, os.path.join(KOK, "sonuclar", "metrik_ozeti.csv"))
+    sabit = {ad: o for ad, o in ozet.items() if ad.split()[1] == "sabit"}
+    if sabit:
+        senaryo_ortalamalari(sabit, os.path.join(KOK, "sonuclar", "senaryo_karsilastirma.md"))
+    kontrol_karsilastirmasi(ozet, os.path.join(KOK, "sonuclar", "kontrol_karsilastirma.md"))
+    return ozet
+
+
+def _deger(o, m):
+    if m[:1] == "K" and m.endswith("_ort_kuyruk"):
+        return o["kavsaklar"][m.split("_")[0]]["ort_kuyruk_arac"]
+    return o[m]
+
+
+def kontrol_karsilastirmasi(ozetler, cikti_md):
+    """Her senaryoda sabit ve adaptif kontrol: yalnızca iki kontrolde de bulunan tohumlar kullanılır (aynı rota
+    dosyası ve aynı SUMO tohumu); tohum ortalaması ± std ve yüzde değişim."""
+    gruplar = defaultdict(dict)         # senaryo -> tohum -> kontrol -> özet
+    for ad, o in ozetler.items():
+        sen, kon, t = ad.split()
+        gruplar[sen].setdefault(t, {})[kon] = o
+    with open(cikti_md, "w", encoding="utf-8") as f:
+        f.write("# Sabit zamanlı ve adaptif kontrol karşılaştırması\n\n")
+        f.write("`python betikler/ana.py` tarafından üretildi. Her senaryoda yalnızca iki kontrolle de çalıştırılmış "
+                "tohumlar kullanılır: aynı rota dosyası (MD5 denetlenir), aynı SUMO tohumu, aynı süre. Hücre: tohum "
+                f"ortalaması ± std. Isınma süresi ({ISINMA} s) öncesinde kalkan araçlar dışlanmıştır. "
+                "**Değişim** = (adaptif − sabit) / sabit; ✓ iyileşme, ✗ kötüleşme.\n\n")
+        yazilan = 0
+        for sen in ay["senaryolar"]:
+            ciftler = {t: d for t, d in gruplar.get(sen, {}).items() if "sabit" in d and "adaptif" in d}
+            if not ciftler:
+                continue
+            yazilan += 1
+            uyumsuz = [t for t, d in ciftler.items()
+                       if d["sabit"]["bilgi"].get("rota_md5") != d["adaptif"]["bilgi"].get("rota_md5")]
+            kav = sorted({k for d in ciftler.values() for o in d.values() for k in o["kavsaklar"]})
+            f.write(f"## {ay['senaryolar'][sen]['ad']}\n\nTohumlar: {', '.join(sorted(ciftler))}"
+                    + (f" — **UYARI: rota dosyası farklı: {uyumsuz}**" if uyumsuz else " (rota dosyaları aynı)") + ". ")
+            degisim = [d["adaptif"]["bilgi"].get("adaptif", {}).get("plan_degisikligi", 0) for d in ciftler.values()]
+            f.write(f"Adaptif plan değişikliği (koşu başına): {', '.join(map(str, degisim))}.\n\n")
+            f.write("| Metrik | Sabit | Adaptif | Değişim |\n|---|---|---|---|\n")
+            for m in ANA_METRIKLER + [f"{k}_ort_kuyruk" for k in kav]:
+                a = [_deger(d["sabit"], m) for d in ciftler.values()]
+                b = [_deger(d["adaptif"], m) for d in ciftler.values()]
+                sa, sb = statistics.fmean(a), statistics.fmean(b)
+                sd = (lambda v: statistics.stdev(v) if len(v) > 1 else 0.0)
+                if sa:
+                    yuzde = 100.0 * (sb - sa) / abs(sa)
+                    iyi = (yuzde < 0) if m in KUCUK_IYI else (yuzde > 0)
+                    isaret = "" if abs(yuzde) < 0.05 else (" ✓" if iyi else " ✗")
+                    deg = f"{yuzde:+.1f}%{isaret}"
+                else:
+                    deg = "—" if sb == sa else f"{sb - sa:+.1f}"
+                f.write(f"| {m} | {sa:.1f} ± {sd(a):.1f} | {sb:.1f} ± {sd(b):.1f} | {deg} |\n")
+            f.write("\n")
+        if not yazilan:
+            f.write("Henüz iki kontrolle de çalıştırılmış senaryo yok. Örnek: "
+                    "`python betikler/ana.py --senaryo S1 --kontrol hepsi --tum-tohumlar`\n")
+    print("Kontrol karşılaştırması:", cikti_md)
 
 
 def senaryo_ortalamalari(ozetler, cikti_md):
-    """'S1 t42' biçimindeki koşu adlarını senaryoya göre gruplar; ortalama ± std tablo yazar."""
+    """'S1 sabit t42' biçimindeki koşu adlarını senaryoya göre gruplar; ortalama ± std tablo yazar."""
     gruplar = defaultdict(list)
     for ad, o in ozetler.items():
         gruplar[ad.split()[0]].append((ad, o))
     kavsaklar = sorted({k for o in ozetler.values() for k in o["kavsaklar"]})
     satirlar = ANA_METRIKLER + [f"{k}_ort_kuyruk" for k in kavsaklar]
 
-    def deger(o, m):
-        return o["kavsaklar"][m.split("_")[0]]["ort_kuyruk_arac"] if m.endswith("_ort_kuyruk") else o[m]
+    deger = _deger
     with open(cikti_md, "w", encoding="utf-8") as f:
         f.write("# Senaryo karşılaştırması (sabit zamanlı kontrol)\n\n")
         f.write("Her hücre: tohumlar üzerinden ortalama ± standart sapma. "
                 f"Isınma süresi ({ISINMA} s) öncesinde kalkan araçlar dışlanmıştır.\n\n")
-        f.write("Tohumlar: " + ", ".join(f"{s}: {[a.split()[1] for a, _ in g]}" for s, g in sorted(gruplar.items())) + "\n\n")
+        f.write("Tohumlar: " + ", ".join(f"{s}: {[a.split()[-1] for a, _ in g]}" for s, g in sorted(gruplar.items())) + "\n\n")
         f.write("| Metrik | " + " | ".join(sorted(gruplar)) + " |\n|---|" + "---|" * len(gruplar) + "\n")
         for m in satirlar:
             hucre = []
@@ -158,3 +266,7 @@ def senaryo_ortalamalari(ozetler, cikti_md):
                 hucre.append(f"{statistics.fmean(v):.1f} ± {sd:.1f}")
             f.write(f"| {m} | " + " | ".join(hucre) + " |\n")
     print("Karşılaştırma tablosu:", cikti_md)
+
+
+if __name__ == "__main__":
+    tumunu_ozetle()

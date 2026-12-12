@@ -1,6 +1,6 @@
 """Seçilen bölgenin OSM verisini Overpass API'den indirir (yol, bina, arazi kullanımı, dönüş yasakları).
 
-Alan `yapilandirma/ayarlar.yaml > harita.indirme_kutusu` değerinden okunur. Dosya zaten varsa
+Alan `ayarlar/harita_ayarlari.py -> HARITA["indirme_kutusu"]` değerinden okunur. Dosya zaten varsa
 yeniden indirilmez (ham veri değiştirilmez); yeniden indirmek için --zorla verilir ve yeni ada yazılır.
 
 Kullanım: python betikler/osm_indir.py [--zorla]

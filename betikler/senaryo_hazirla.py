@@ -16,6 +16,7 @@ NET = tam_yol(ay["harita"]["ag"])
 POLY = tam_yol(ay["harita"]["poligon"])
 ARAC = tam_yol("simulasyon/araclar/arac_tipleri.add.xml")
 SINYAL = tam_yol("simulasyon/trafik_isiklari/sabit_zamanli.add.xml")
+ADAPTIF_SINYAL = tam_yol("simulasyon/trafik_isiklari/adaptif_planlar.add.xml")
 GORUNUM = tam_yol("simulasyon/gorunum/gui_ayarlari.xml")
 ETIKET = tam_yol("simulasyon/gorunum/kavsak_etiketleri.add.xml")
 SADE_POLY = tam_yol("simulasyon/gorunum/arka_plan_sade.poly.xml")
@@ -51,9 +52,29 @@ def detektor_dosyasi(hedef, cikti_dosyasi):
     return hedef
 
 
+def serit_kapatma_denetle(net, kapatma):
+    """ayarlar/senaryolar.py -> serit_kapatma: şeritler ağda var mı; bir yolun bütün şeritleri kapatılıyor mu?
+    Sadeleştirilmiş ağda alternatif güzergâh olmadığından bir yolun tamamen kapatılması araçları kilitler."""
+    import sys
+    hatalar = []
+    for s in kapatma["seritler"]:
+        if not net.hasEdge(s.rsplit("_", 1)[0]) or s not in {l.getID() for l in net.getEdge(s.rsplit("_", 1)[0]).getLanes()}:
+            hatalar.append(f"şerit ağda yok: {s} (şerit kimliği <kenar>_<şerit no>; liste: ayarlar/senaryolar.py)")
+    if not hatalar:
+        for e in {net.getLane(s).getEdge() for s in kapatma["seritler"]}:
+            if all(l.getID() in kapatma["seritler"] for l in e.getLanes()):
+                hatalar.append(f"{e.getID()} ({e.getName()}) yolunun bütün şeritleri kapatılıyor: tam yol kapatma "
+                               f"desteklenmiyor (ağda alternatif güzergâh yok); en az bir şerit açık kalmalı")
+    if not kapatma["baslangic"] < kapatma["bitis"]:
+        hatalar.append(f"kapatma başlangıcı ({kapatma['baslangic']}) bitişten ({kapatma['bitis']}) önce olmalı")
+    if hatalar:
+        sys.exit("Şerit kapatma ayarı geçersiz:\n  - " + "\n  - ".join(hatalar))
+
+
 def serit_kapatma_dosyasi(hedef, kapatma):
     """S3: şerit(ler)i belirli zaman aralığında tüm araçlara kapatan rerouter + görsel işaret."""
     net = sumolib.net.readNet(NET)
+    serit_kapatma_denetle(net, kapatma)
     kok = ET.Element("additional")
     kok.append(ET.Comment(f" {kapatma['aciklama']} "))
     kenarlar = sorted({net.getLane(s).getEdge().getID() for s in kapatma["seritler"]})
@@ -299,11 +320,13 @@ def senaryo_etiketi(senaryo, sc):
     return hedef
 
 
-def senaryo_ek_dosyalari(senaryo, cikti_dizini, calisma_dizini, detektorler=True):
+def senaryo_ek_dosyalari(senaryo, cikti_dizini, calisma_dizini, detektorler=True, kontrol="sabit"):
     """Bir koşu için gereken ek dosyaları hazırlar; listeyi döndürür.
-    Sunum (GUI) yapılandırmasında detektörler çizimi kalabalıklaştırmasın diye çıkarılabilir."""
+    Sunum (GUI) yapılandırmasında detektörler çizimi kalabalıklaştırmasın diye çıkarılabilir.
+    Adaptif koşuda A/B/C planları sabit plandan ÖNCE yüklenir: SUMO'da son yüklenen program etkin olduğundan
+    başlangıçta etkin program sabit_zamanli kalır (A ile aynı) ve iki kontrol aynı koşullarla başlar."""
     sc = ay["senaryolar"][senaryo]
-    ekler = [ARAC, SINYAL]
+    ekler = [ARAC] + ([ADAPTIF_SINYAL] if kontrol == "adaptif" else []) + [SINYAL]
     if detektorler:
         ekler.append(detektor_dosyasi(os.path.join(calisma_dizini, "kuyruk_detektorleri.add.xml"),
                                       os.path.join(cikti_dizini, "e2_kuyruk.xml")))

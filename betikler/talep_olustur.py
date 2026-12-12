@@ -34,12 +34,44 @@ def rota_yolu(ay, senaryo, tohum):
 
 
 def rota_guncel(ay, rota):
-    """Rota dosyası var ve ağdan, yapılandırmadan ve araç tiplerinden daha yeni mi?"""
-    from ortak import AYAR_DOSYASI
+    """Rota dosyası var ve ağdan, talep ayarlarından ve araç tiplerinden daha yeni mi?"""
+    from ortak import TALEP_AYAR_DOSYALARI
     if not os.path.exists(rota):
         return False
-    kaynaklar = [tam_yol(ay["harita"]["ag"]), AYAR_DOSYASI, ARAC_TIPLERI]
+    kaynaklar = [tam_yol(ay["harita"]["ag"]), ARAC_TIPLERI] + list(TALEP_AYAR_DOSYALARI)
     return os.path.getmtime(rota) >= max(os.path.getmtime(k) for k in kaynaklar)
+
+
+def _pencereli_ortalama_carpan(pencereler, sure):
+    """Zaman pencereli çarpanın [0, sure) aralığındaki ortalaması (pencere dışı = 1.0)."""
+    toplam = 0.0
+    for bas, son, c in pencereler:
+        bas, son = max(0, bas), min(sure, son)
+        if son > bas:
+            toplam += (son - bas) * (c - 1.0)
+    return 1.0 + toplam / sure
+
+
+def beklenen_arac_sayisi(ay, senaryo, olcek=1.0):
+    """Senaryonun beklenen araç sayısı (ana akışlar + yan yol + arka plan yolculuk talebi).
+    Arka plan yolculuklarının koridora girmeyen kısmı (~%25) simülasyondan çıkarıldığı için gerçekleşen sayı
+    biraz daha düşüktür; ayrıca Poisson nedeniyle tohuma göre birkaç yüzde oynar."""
+    sc = ay["senaryolar"][senaryo]
+    sure = ay["simulasyon"]["talep_suresi"]
+    t = ay["talep"]
+    ana = sum(a["arac_saat"] * olcek * sc["genel_carpan"] * sure / 3600.0
+              * _pencereli_ortalama_carpan(sc["giris_carpanlari"].get(a["giris"], []), sure) for a in t["akislar"])
+    yan = t["yan_yol_akisi"]["arac_saat"] * olcek * sc["yan_yol_carpani"] * sure / 3600.0
+    arka = t["arka_plan"]["arac_saat"] * olcek * sc["genel_carpan"] * sure / 3600.0
+    return ana + yan + arka
+
+
+def talep_olcegi(ay, senaryo):
+    """senaryolar.py -> toplam_arac verilmişse bütün akışlara uygulanacak ölçek; verilmemişse 1.0 (mevcut hacimler)."""
+    hedef = ay["senaryolar"][senaryo].get("toplam_arac")
+    if not hedef:
+        return 1.0
+    return hedef / beklenen_arac_sayisi(ay, senaryo)
 
 
 def carpan(pencereler, t):
@@ -166,6 +198,7 @@ def talep_uret(senaryo, tohum, sessiz=False):
     # Rastgele sayı akışı yalnızca tohuma bağlıdır (ortak rastgele sayılar): aynı tohumda S3'ün talebi
     # S1 ile birebir aynıdır; S2 aynı akıştan çarpanlarla türetilir.
     rng = random.Random(tohum)
+    olcek = talep_olcegi(ay, senaryo)    # 1.0: ayarlardaki hacimler aynen (toplam_arac verilmemiş)
     hedef = rota_yolu(ay, senaryo, tohum)
     ara = os.path.join(os.path.dirname(hedef), "ara")
     os.makedirs(ara, exist_ok=True)
@@ -175,14 +208,14 @@ def talep_uret(senaryo, tohum, sessiz=False):
     for akis in ay["talep"]["akislar"]:
         g = akis["giris"]
         pencere = sc["giris_carpanlari"].get(g, [])
-        for t in poisson_gelisler(rng, akis["arac_saat"], pencere, sure, sc["genel_carpan"]):
+        for t in poisson_gelisler(rng, akis["arac_saat"] * olcek, pencere, sure, sc["genel_carpan"]):
             h = agirlikli(rng, akis["hedefler"])
             yolculuklar.append((t, {"type": agirlikli(rng, ay["arac_karisimi"]),
                                     "from": giris[g], "to": cikis[h], "kaynak": f"ana_{g}"}))
     # 2) Yan yoldan koridora katılım (via: yapılandırmadaki zorunlu ara kenar)
     yy = ay["talep"]["yan_yol_akisi"]
     for g in yy["girisler"]:
-        oran = yy["arac_saat"] * sc["yan_yol_carpani"] / len(yy["girisler"])
+        oran = yy["arac_saat"] * olcek * sc["yan_yol_carpani"] / len(yy["girisler"])
         for t in poisson_gelisler(rng, oran, [], sure, 1.0):
             h = agirlikli(rng, yy["hedefler"])
             yolculuklar.append((t, {"type": agirlikli(rng, ay["arac_karisimi"]), "from": giris[g],
@@ -190,7 +223,7 @@ def talep_uret(senaryo, tohum, sessiz=False):
     # 3) Arka plan: randomTrips.py
     ap = ay["talep"]["arka_plan"]
     ap_dosya = os.path.join(ara, f"arka_plan_t{tohum}.trips.xml")
-    oran = ap["arac_saat"] * sc["genel_carpan"]
+    oran = ap["arac_saat"] * olcek * sc["genel_carpan"]
     komut = [sys.executable, os.path.join(SUMO_HOME, "tools", "randomTrips.py"),
              "-n", tam_yol(ay["harita"].get("ag_tam", ay["harita"]["ag"])), "-o", ap_dosya, "-b", "0", "-e", str(sure),
              "-r", ap_dosya.replace(".trips.xml", ".rou.xml"),       # yan ürün rota dosyası ara klasöre
@@ -249,16 +282,17 @@ def talep_uret(senaryo, tohum, sessiz=False):
     ET.ElementTree(kok).write(hedef, encoding="utf-8", xml_declaration=True)
     rotali = sum(1 for _ in ET.parse(hedef).getroot().iter("vehicle"))
     if not sessiz:
-        print(f"[{senaryo} t{tohum}] {len(yolculuklar)} yolculuk üretildi, {rotali} araç rotalandı -> {hedef}")
+        print(f"[{senaryo} t{tohum}] beklenen ~{beklenen_arac_sayisi(ay, senaryo, olcek):.0f} araç (ölçek {olcek:.3f}); "
+              f"{len(yolculuklar)} yolculuk üretildi, {rotali} araç rotalandı -> {hedef}")
         for k in sorted(sayac):
             print(f"    {k:18s} {sayac[k]}")
     return hedef, len(yolculuklar), rotali
 
 
 if __name__ == "__main__":
+    ay = ayarlari_oku()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--senaryo", required=True, choices=["S1", "S2", "S3"])
+    p.add_argument("--senaryo", required=True, choices=list(ay["senaryolar"]))
     p.add_argument("--tohum", type=int, default=None)
     a = p.parse_args()
-    ay = ayarlari_oku()
     talep_uret(a.senaryo, a.tohum if a.tohum is not None else ay["simulasyon"]["varsayilan_tohum"])

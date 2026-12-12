@@ -1,3 +1,7 @@
+# !!! ARTIK KULLANILMIYOR (12.12.2026) !!!
+# Ayarlar Python dosyalarına taşındı: ayarlar/genel_ayarlar.py, arac_ayarlari.py, senaryolar.py,
+# sinyal_ayarlari.py, adaptif_ayarlar.py, harita_ayarlari.py. Betikler bu dosyayı OKUMAZ; buradaki bir değişikliğin
+# etkisi olmaz. Yalnızca geçişin denetimi için (Python ayarları = bu dosyanın değerleri) saklanmıştır.
 # =====================================================================
 # Proje yapılandırması — betikler tüm parametreleri buradan okur
 # (parametreler kod içine gömülmez; başka bir ağ için bu dosya uyarlanır).

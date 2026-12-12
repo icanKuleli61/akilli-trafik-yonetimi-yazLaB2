@@ -1,32 +1,41 @@
-"""Senaryoları (gerekirse birden çok tohumla) çalıştırır ve çıktıları sonuclar/ altına yazar.
+"""Tek bir koşuyu (senaryo + kontrol yöntemi + tohum) çalıştırır. Komut satırı için betikler/ana.py kullanın.
 
-Örnekler:
-  python betikler/senaryo_calistir.py --senaryo S1                 # varsayılan tohum, arayüzsüz
-  python betikler/senaryo_calistir.py --senaryo S2 --gui           # sumo-gui ile
-  python betikler/senaryo_calistir.py --senaryo hepsi --tum-tohumlar   # S1-S3 x 3 tohum
-Çıktılar: sonuclar/<senaryo_klasoru>/t<tohum>/{tripinfo, ozet, istatistik, e2_kuyruk}.xml
+Çıktılar: sonuclar/<senaryo_klasoru>/<sabit|adaptif>/t<tohum>/
+  tripinfo.xml, ozet.xml, istatistik.xml, e2_kuyruk.xml   SUMO çıktıları
+  kosu_bilgisi.json                                       senaryo, kontrol, tohum, rota dosyası (+ MD5), araç sayıları
+  sinyal_kararlari.csv, pencere_olcumleri.csv             yalnızca adaptif: plan değişiklikleri ve pencere ölçümleri
+  canli_veri.jsonl                                        sabit + adaptif: TraCI ile canlı E2 ölçümleri (canli_veri.py)
+
+Sabit ve adaptif koşu aynı rota dosyasını, aynı SUMO tohumunu, aynı süreyi ve aynı ek dosyaları kullanır;
+tek fark adaptif koşuda A/B/C planlarının yüklenmesi ve TraCI kontrolcüsüdür. Canlı veri açıkken
+(ayarlar/canli_veri_ayarlari.py) iki kontrol de aynı TraCI döngüsüyle çalışır ve aynı biçimde veri yazar.
+
+Eski kullanım da çalışır (yalnızca sabit kontrol):
+  python betikler/senaryo_calistir.py --senaryo hepsi --tum-tohumlar
 """
-import argparse
+import datetime
+import hashlib
+import json
 import os
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 
-from ortak import ayarlari_oku, sumo_araci, tam_yol
+from ortak import KOK, ayarlari_oku, kosu_dizini, sumo_araci
 from senaryo_hazirla import POLY, ETIKET, senaryo_ek_dosyalari, sumocfg_yaz
-from talep_olustur import rota_guncel, rota_yolu, talep_uret
-from sonuclari_ozetle import kosu_ozeti, senaryo_ortalamalari, tablo_yaz
+from talep_olustur import beklenen_arac_sayisi, rota_guncel, rota_yolu, talep_olcegi, talep_uret
 
 ay = ayarlari_oku()
 
 
-def calistir(senaryo, tohum, gui=False):
+def calistir(senaryo, tohum, kontrol="sabit", gui=False):
     sc = ay["senaryolar"][senaryo]
     rota = rota_yolu(ay, senaryo, tohum)
-    if not rota_guncel(ay, rota):       # ağ / yapılandırma değiştiyse rota yeniden üretilir
+    if not rota_guncel(ay, rota):       # ağ / talep ayarları değiştiyse rota yeniden üretilir
         talep_uret(senaryo, tohum)
-    dizin = tam_yol(f"sonuclar/{sc['klasor']}/t{tohum}")
+    dizin = kosu_dizini(ay, senaryo, kontrol, tohum)
     os.makedirs(dizin, exist_ok=True)
-    ekler = senaryo_ek_dosyalari(senaryo, dizin, dizin)
+    ekler = senaryo_ek_dosyalari(senaryo, dizin, dizin, kontrol=kontrol)
     if gui:
         ekler += [POLY, ETIKET]
     cfg = sumocfg_yaz(os.path.join(dizin, "kosu.sumocfg"), rota, ekler,
@@ -35,34 +44,52 @@ def calistir(senaryo, tohum, gui=False):
                        "statistic-output": os.path.join(dizin, "istatistik.xml")},
                       tohum, sc["yeniden_rotalama_orani"], gui=gui)
     komut = [sumo_araci("sumo-gui" if gui else "sumo"), "-c", cfg, "--no-warnings"]
-    print(f"\n>>> {sc['ad']} | tohum {tohum} | {'sumo-gui' if gui else 'sumo'}")
-    r = subprocess.run(komut, capture_output=not gui, text=True, encoding="utf-8", errors="replace")
-    if r.returncode != 0:
-        print((r.stderr or "")[-3000:])
-        sys.exit(f"SUMO hata ile bitti ({senaryo}, tohum {tohum})")
+    print(f"\n>>> {sc['ad']} | kontrol: {kontrol} | tohum {tohum} | {'sumo-gui' if gui else 'sumo'}")
+    adaptif_ozet = canli_ozet = None
+    kosu = {"senaryo": senaryo, "kontrol": kontrol, "tohum": tohum}
+    canli_dosya = os.path.join(dizin, ay["canli_veri"]["dosya_adi"]) if ay["canli_veri"]["etkin"] else None
+    if kontrol == "adaptif":
+        from adaptif_kontrol import adaptif_kos
+        adaptif_ozet, canli_ozet = adaptif_kos(komut, ay, dizin, kosu, canli_dosya)
+        print(f"    adaptif: {adaptif_ozet['plan_degisikligi']} plan değişikliği {adaptif_ozet['kavsak_basina_degisiklik']}, "
+              f"çalışma anında çakışan yeşil: {adaptif_ozet['calisma_aninda_cakisan_yesil']}")
+    elif canli_dosya:
+        # sabit zamanlı: SUMO TraCI ile çalışır, sinyal programına dokunulmaz; yalnızca canlı veri okunur
+        from canli_veri import traci_kos
+        canli_ozet = traci_kos(komut, ay, kosu, canli_dosya)
+    else:
+        r = subprocess.run(komut, capture_output=not gui, text=True, encoding="utf-8", errors="replace")
+        if r.returncode != 0:
+            print((r.stderr or "")[-3000:])
+            sys.exit(f"SUMO hata ile bitti ({senaryo}, {kontrol}, tohum {tohum})")
+    if canli_ozet:
+        print(f"    canlı veri: {canli_ozet['kayit_sayisi']} kayıt ({canli_ozet['detektor_sayisi']} detektör, "
+              f"{canli_ozet['kayit_araligi_s']} s aralık) -> {canli_ozet['dosya']}")
+    kosu_bilgisi_yaz(dizin, senaryo, kontrol, tohum, rota, adaptif_ozet, canli_ozet)
     return dizin
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--senaryo", default="hepsi", choices=["S1", "S2", "S3", "hepsi"])
-    p.add_argument("--tohum", type=int)
-    p.add_argument("--tum-tohumlar", action="store_true", help="yapilandirmadaki tüm tohumlarla çalıştır")
-    p.add_argument("--gui", action="store_true", help="sumo-gui ile aç")
-    a = p.parse_args()
-    senaryolar = ["S1", "S2", "S3"] if a.senaryo == "hepsi" else [a.senaryo]
-    tohumlar = ay["simulasyon"]["tohumlar"] if a.tum_tohumlar else [a.tohum or ay["simulasyon"]["varsayilan_tohum"]]
-    ozet = {}
-    for s in senaryolar:
-        for t in tohumlar:
-            d = calistir(s, t, a.gui)
-            if not a.gui:
-                ozet[f"{s} t{t}"] = kosu_ozeti(d)
-    if ozet:
-        tablo_yaz(ozet, tam_yol("sonuclar/metrik_ozeti.csv"))
-        if a.tum_tohumlar and a.senaryo == "hepsi":
-            senaryo_ortalamalari(ozet, tam_yol("sonuclar/senaryo_karsilastirma.md"))
+def kosu_bilgisi_yaz(dizin, senaryo, kontrol, tohum, rota, adaptif_ozet, canli_ozet=None):
+    """Koşunun kimliği: hangi senaryo, kontrol, tohum ve rota dosyasıyla çalıştığı (karşılaştırmanın denetimi için)."""
+    with open(rota, "rb") as f:
+        rota_md5 = hashlib.md5(f.read()).hexdigest()
+    bilgi = {
+        "senaryo": senaryo, "senaryo_adi": ay["senaryolar"][senaryo]["ad"], "kontrol": kontrol, "tohum": tohum,
+        "sumo_seed": tohum, "rota_dosyasi": os.path.relpath(rota, KOK).replace("\\", "/"), "rota_md5": rota_md5,
+        "rota_arac_sayisi": sum(1 for _ in ET.parse(rota).getroot().iter("vehicle")),
+        "beklenen_arac_sayisi": round(beklenen_arac_sayisi(ay, senaryo, talep_olcegi(ay, senaryo)), 1),
+        "toplam_arac_ayari": ay["senaryolar"][senaryo].get("toplam_arac"),
+        "bitis_s": ay["simulasyon"]["bitis"],
+        "zaman": datetime.datetime.now().isoformat(timespec="seconds"),
+    }
+    if adaptif_ozet is not None:
+        bilgi["adaptif"] = adaptif_ozet
+    if canli_ozet is not None:
+        bilgi["canli_veri"] = canli_ozet
+    with open(os.path.join(dizin, "kosu_bilgisi.json"), "w", encoding="utf-8") as f:
+        json.dump(bilgi, f, ensure_ascii=False, indent=1)
 
 
 if __name__ == "__main__":
-    main()
+    from ana import main
+    main(varsayilan_kontrol="sabit")

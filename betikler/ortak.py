@@ -1,9 +1,7 @@
-"""Betiklerin ortak yardımcıları: proje kökü, yapılandırma okuma, SUMO araç yolları."""
+"""Betiklerin ortak yardımcıları: proje kökü, ayarları okuma, SUMO araç yolları, koşu klasörleri."""
 import os
 import shutil
 import sys
-
-import yaml
 
 for _akis in (sys.stdout, sys.stderr):
     try:
@@ -12,7 +10,14 @@ for _akis in (sys.stdout, sys.stderr):
         pass
 
 KOK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-AYAR_DOSYASI = os.path.join(KOK, "yapilandirma", "ayarlar.yaml")
+if KOK not in sys.path:
+    sys.path.insert(0, KOK)          # proje kökündeki `ayarlar` paketi için
+import ayarlar  # noqa: E402
+
+# Ayar dosyaları (Python). Değiştiklerinde rota / sinyal dosyaları kendiliğinden yeniden üretilir.
+TALEP_AYAR_DOSYALARI = ayarlar.TALEP_DOSYALARI
+SINYAL_AYAR_DOSYALARI = ayarlar.SINYAL_DOSYALARI
+KONTROLLER = ["sabit", "adaptif"]
 
 if "SUMO_HOME" not in os.environ:
     sys.exit("SUMO_HOME ortam değişkeni tanımlı değil. SUMO kurulumunu kontrol edin.")
@@ -20,10 +25,10 @@ SUMO_HOME = os.environ["SUMO_HOME"]
 sys.path.append(os.path.join(SUMO_HOME, "tools"))
 
 
-def ayarlari_oku(yol=AYAR_DOSYASI):
-    """Yapılandırmayı okur. Ağ üretilmişse her kavşağın SUMO düğüm kimliğini (dugum) trafik ışığından doldurur."""
-    with open(yol, encoding="utf-8") as f:
-        ay = yaml.safe_load(f)
+def ayarlari_oku():
+    """Ayarları `ayarlar/` paketindeki Python dosyalarından okur. Ağ üretilmişse her kavşağın SUMO düğüm
+    kimliğini (dugum) trafik ışığından doldurur."""
+    ay = ayarlar.sozluk()
     ag = os.path.join(KOK, ay["harita"]["ag"])
     if os.path.exists(ag) and any(not k.get("dugum") for k in ay["kavsaklar"].values()):
         for kimlik, dugum in tls_dugumleri(ag).items():
@@ -57,6 +62,11 @@ def sumo_araci(ad):
 
 def tam_yol(goreli):
     return os.path.join(KOK, goreli)
+
+
+def kosu_dizini(ay, senaryo, kontrol, tohum):
+    """Bir koşunun çıktı klasörü: sonuclar/<senaryo_klasoru>/<sabit|adaptif>/t<tohum>/"""
+    return tam_yol(f"sonuclar/{ay['senaryolar'][senaryo]['klasor']}/{kontrol}/t{tohum}")
 
 
 def basliktaki_mutlak_yollari_kaldir(dosya):
