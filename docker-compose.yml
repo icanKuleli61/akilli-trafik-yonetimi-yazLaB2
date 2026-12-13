@@ -1,14 +1,17 @@
 # Akıllı Trafik Yönetim Sistemi - servisler
 #
-#   docker compose up -d --build                Kafka + Spark'ı başlat (ilk sefer imajlar indirilir/derlenir)
+#   docker compose up -d --build                Kafka + Spark + karar servisini başlat (ilk sefer imajlar derlenir)
 #   docker compose ps                           durum (kafka "healthy" olmalı)
 #   docker compose logs -f spark-gostergeler    Spark'ın ürettiği kavşak göstergeleri (terminal çıktısı)
+#   docker compose logs -f karar-servisi        karar servisinin plan değişiklikleri
 #   docker compose down                         durdur (mesajlar ve Spark checkpoint'i de silinir: down -v)
 #
-# SUMO + TraCI üreticisi bilgisayarda çalışır (python betikler/ana.py) ve Kafka'ya localhost:9092 üzerinden bağlanır.
+# SUMO + TraCI istemcisi bilgisayarda çalışır (python betikler/ana.py) ve Kafka'ya localhost:9092 üzerinden bağlanır.
 # Container'lar Kafka'ya kafka:29092 adresinden bağlanır. Topic adları ayarlar/kafka_ayarlari.py içindedir.
-# Akış: SUMO -> trafik.olcumler -> spark-gostergeler (10 s / 60 s pencereler) -> trafik.gostergeler
-# Sonraki aşamalar (karar servisi, ClickHouse, Grafana) bu dosyaya eklenecek.
+# Akış (kapalı çevrim):
+#   SUMO -> trafik.olcumler -> spark-gostergeler (10 / 60 / 100 s pencereler) -> trafik.gostergeler
+#        -> karar-servisi (eşik kuralı, 100 s pencere) -> trafik.kararlar -> SUMO (TraCI setProgram)
+# Sonraki aşamalar (ClickHouse, Grafana) bu dosyaya eklenecek.
 
 services:
   kafka:
@@ -65,6 +68,22 @@ services:
     command: ["/opt/spark/bin/spark-submit", "--master", "local[2]", "--driver-memory", "1g",
               "--conf", "spark.sql.execution.arrow.pyspark.enabled=true",
               "/proje/betikler/spark_gostergeler.py"]
+    restart: unless-stopped
+
+  karar-servisi:
+    build: ./docker/karar                   # python:3.12-slim + confluent-kafka
+    image: trafik-karar:1
+    container_name: trafik-karar
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_SUNUCU: kafka:29092
+      KARAR_BASLANGIC: ${KARAR_BASLANGIC:-latest}     # grup offset'i yoksa: latest | earliest
+    volumes:
+      - ./ayarlar:/proje/ayarlar:ro
+      - ./betikler:/proje/betikler:ro
+    command: ["python", "/proje/betikler/karar_servisi.py"]
     restart: unless-stopped
 
 volumes:

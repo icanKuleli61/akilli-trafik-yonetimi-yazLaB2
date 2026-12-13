@@ -7,6 +7,7 @@ tohumla çalıştırır ve sonuç tablolarını üretir. Bütün ayarlar ayarlar
   python betikler/ana.py --senaryo S3 --kontrol hepsi --tum-tohumlar  # S3: sabit + adaptif, 3 tohum
   python betikler/ana.py --deney                                      # S1-S3 x sabit/adaptif x tüm tohumlar
   python betikler/ana.py --senaryo S1 --kontrol adaptif --gui         # sumo-gui ile izle
+  python betikler/ana.py --senaryo S2 --kontrol adaptif --karar yerel # kararı karar servisi yerine yerel ver
 
 Her çalıştırmada:
   1. Sinyal ayarları değiştiyse sinyal XML'leri yeniden üretilir ve doğrulanır (hata varsa durur).
@@ -33,6 +34,10 @@ def main(varsayilan_kontrol="sabit"):
     p.add_argument("--deney", action="store_true",
                    help="bütün deney: bütün senaryolar x sabit/adaptif x bütün tohumlar")
     p.add_argument("--gui", action="store_true", help="sumo-gui ile aç")
+    p.add_argument("--karar", choices=["servis", "yerel"], default=ay["karar"]["kaynak"],
+                   help="adaptif kontrolde kararı kim verir: servis (Kafka -> Spark -> karar servisi; Docker "
+                        "servisleri açık olmalı) ya da yerel (SUMO ile aynı süreçte). Varsayılan: "
+                        f"{ay['karar']['kaynak']} (karar_ayarlari.py)")
     a = p.parse_args()
     logging.basicConfig(level=logging.WARNING, format="    [%(levelname)s] %(name)s: %(message)s")
     if a.deney:
@@ -49,11 +54,12 @@ def main(varsayilan_kontrol="sabit"):
     calisacak = senaryolar if a.senaryo == "hepsi" else [a.senaryo]
     kontroller = KONTROLLER if a.kontrol == "hepsi" else [a.kontrol]
     tohumlar = ay["simulasyon"]["tohumlar"] if a.tum_tohumlar else [a.tohum or ay["simulasyon"]["varsayilan_tohum"]]
-    print(f"Koşular: senaryo {calisacak} x kontrol {kontroller} x tohum {tohumlar}")
+    print(f"Koşular: senaryo {calisacak} x kontrol {kontroller} x tohum {tohumlar}"
+          + (f" | adaptif karar: {a.karar}" if "adaptif" in kontroller else ""))
     for s in calisacak:
         for t in tohumlar:
             for k in kontroller:
-                calistir(s, t, k, a.gui)
+                calistir(s, t, k, a.gui, karar=a.karar)
     if not a.gui:
         tumunu_ozetle()
 

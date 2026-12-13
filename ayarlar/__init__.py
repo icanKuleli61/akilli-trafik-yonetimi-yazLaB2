@@ -10,11 +10,12 @@ Hangi ayar nerede?
   canli_veri_ayarlari.py  TraCI ile canlı veri toplama (JSON Lines): açık/kapalı, kayıt aralığı
   kafka_ayarlari.py   Kafka bağlantısı, topic adları, üretici ayarları
   spark_ayarlari.py   Spark Structured Streaming: pencereler, tolerans, başlangıç
+  karar_ayarlari.py   karar servisi: karar kaynağı (servis / yerel), senkron bekleme, Kafka tüketici
 """
 import copy
 
 from . import (adaptif_ayarlar, arac_ayarlari, canli_veri_ayarlari, genel_ayarlar, harita_ayarlari, kafka_ayarlari,
-               senaryolar, sinyal_ayarlari, spark_ayarlari)
+               karar_ayarlari, senaryolar, sinyal_ayarlari, spark_ayarlari)
 
 # Araç talebini (rota dosyalarını) etkileyen ayar dosyaları: bunlar değişince rotalar yeniden üretilir
 TALEP_DOSYALARI = [genel_ayarlar.__file__, arac_ayarlari.__file__, senaryolar.__file__, harita_ayarlari.__file__]
@@ -65,5 +66,6 @@ def sozluk():
         "kafka_topicler": kafka_ayarlari.TOPICLER,
         "kafka_sema_surumu": kafka_ayarlari.MESAJ_SEMA_SURUMU,
         "spark": spark_ayarlari.SPARK,
+        "karar": karar_ayarlari.KARAR,
     }
     return copy.deepcopy(ay)

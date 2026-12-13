@@ -131,6 +131,8 @@ def traci_kos(komut, ay, kosu, canli_dosya=None, kontrolcu=None):
         yayinci = KafkaYayinci(ay, kosu)
         yayinci.baglan()                # ulaşılamazsa uyarı yazar; koşu Kafka'sız sürer
     toplayici = CanliVeriToplayici(ay, kosu, canli_dosya, yayinci) if canli_dosya else None
+    if kontrolcu:
+        kontrolcu.yayinci = yayinci     # karar servisi kullanan kontrolcü koşu kimliğini ve üreticiyi buradan alır
     traci.start(komut)
     try:
         if kontrolcu:
@@ -144,7 +146,11 @@ def traci_kos(komut, ay, kosu, canli_dosya=None, kontrolcu=None):
                 kontrolcu.adim()
             if toplayici:
                 toplayici.adim()
+            if kontrolcu:
+                kontrolcu.adim_sonu()   # servis kontrolü: bu adımın ölçümleri gönderildikten sonra kararı bekler
     finally:
+        if kontrolcu:
+            kontrolcu.kapat()
         if toplayici:
             toplayici.kapat()
         traci.close()

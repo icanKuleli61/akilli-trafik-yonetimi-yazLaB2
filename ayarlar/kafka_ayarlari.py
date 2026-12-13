@@ -47,10 +47,15 @@ TOPICLER = {
         "ad": "trafik.gostergeler",
         "bolum": 3,
         "anahtar": "kavsak",
-        "aciklama": "Spark'ın kavşak bazında 10 s / 60 s pencere göstergeleri (betikler/spark_gostergeler.py)",
+        "aciklama": "Spark'ın kavşak bazında 10 s / 60 s / 100 s pencere göstergeleri (betikler/spark_gostergeler.py)",
+    },
+    "kararlar": {
+        "ad": "trafik.kararlar",
+        "bolum": 1,                # tek bölüm: kararlar üretildiği sırayla okunur
+        "anahtar": "kosu_id",
+        "aciklama": "Karar servisinin her 100 s pencere için kavşak kararı: düzey, hedef plan, plan değişti mi "
+                    "(betikler/karar_servisi.py)",
     },
 }
-# Sonraki aşamada eklenecek (henüz oluşturulmaz):
-#   trafik.kararlar     karar servisinin sinyal planı kararları
 
 MESAJ_SEMA_SURUMU = 1   # mesaj biçimi değişirse artırılır (tüketiciler buna bakar)

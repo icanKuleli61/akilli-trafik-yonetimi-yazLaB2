@@ -8,10 +8,12 @@ Bu dosya rota ve sinyal dosyalarını etkilemez.
 import os
 
 SPARK = {
-    "pencereler_s": [10, 60],          # örtüşmeyen pencere uzunlukları (simülasyon saniyesi)
+    # Örtüşmeyen pencere uzunlukları (simülasyon saniyesi). 100 s = adaptif_ayarlar.PENCERE_S: karar servisi bu
+    # pencerelerle karar verir (bir sinyal döngüsü); 10 s ve 60 s izleme içindir.
+    "pencereler_s": [10, 60, 100],
     "gecikme_toleransi_s": 10,         # bir pencere, kavşağın en yeni kaydı bitişini bu kadar geçince kapanır
     "zaman_asimi_s": 30,               # bir koşu-kavşaktan bu kadar (gerçek) saniye veri gelmezse açık pencereler kapanır
-    "tetik_araligi": "2 seconds",      # mikro-parti aralığı
+    "tetik_araligi": "1 second",       # mikro-parti aralığı (senkron karar beklemesini doğrudan etkiler)
     "en_fazla_mesaj_tetik": 50000,     # bir mikro-partide okunacak en fazla Kafka mesajı
     # İlk başlangıçta nereden okunacağı: "latest" (yalnızca yeni mesajlar) ya da "earliest" (topic'in başından).
     # Checkpoint varsa Spark kaldığı yerden devam eder; bu ayar yalnızca checkpoint yokken geçerlidir.

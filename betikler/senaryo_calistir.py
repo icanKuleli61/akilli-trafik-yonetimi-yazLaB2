@@ -28,7 +28,8 @@ from talep_olustur import beklenen_arac_sayisi, rota_guncel, rota_yolu, talep_ol
 ay = ayarlari_oku()
 
 
-def calistir(senaryo, tohum, kontrol="sabit", gui=False):
+def calistir(senaryo, tohum, kontrol="sabit", gui=False, karar=None):
+    """karar: adaptif kontrolde karar kaynağı "servis" | "yerel" (None: ayarlar/karar_ayarlari.py)."""
     sc = ay["senaryolar"][senaryo]
     rota = rota_yolu(ay, senaryo, tohum)
     if not rota_guncel(ay, rota):       # ağ / talep ayarları değiştiyse rota yeniden üretilir
@@ -50,9 +51,17 @@ def calistir(senaryo, tohum, kontrol="sabit", gui=False):
     canli_dosya = os.path.join(dizin, ay["canli_veri"]["dosya_adi"]) if ay["canli_veri"]["etkin"] else None
     if kontrol == "adaptif":
         from adaptif_kontrol import adaptif_kos
-        adaptif_ozet, canli_ozet = adaptif_kos(komut, ay, dizin, kosu, canli_dosya)
-        print(f"    adaptif: {adaptif_ozet['plan_degisikligi']} plan değişikliği {adaptif_ozet['kavsak_basina_degisiklik']}, "
-              f"çalışma anında çakışan yeşil: {adaptif_ozet['calisma_aninda_cakisan_yesil']}")
+        adaptif_ozet, canli_ozet = adaptif_kos(komut, ay, dizin, kosu, canli_dosya, karar)
+        print(f"    adaptif ({adaptif_ozet['karar_kaynagi']}): {adaptif_ozet['plan_degisikligi']} plan değişikliği "
+              f"{adaptif_ozet['kavsak_basina_degisiklik']}, çalışma anında çakışan yeşil: "
+              f"{adaptif_ozet['calisma_aninda_cakisan_yesil']}")
+        sv = adaptif_ozet.get("servis")
+        if sv:
+            g = sv["gecikme"]["uctan_uca_karar_s"]
+            print(f"    karar servisi: {sv['alinan_karar']} karar alındı, {sv['eksik_karar']} eksik, "
+                  f"toplam bekleme {sv['bekleme_toplam_s']} s"
+                  + (f" | uçtan uca gecikme (ölçüm -> karar SUMO'da) ort {g['ort']:.3f} s, p95 {g['p95']:.3f} s, "
+                     f"maks {g['maks']:.3f} s" if g else ""))
     elif canli_dosya:
         # sabit zamanlı: SUMO TraCI ile çalışır, sinyal programına dokunulmaz; yalnızca canlı veri okunur
         from canli_veri import traci_kos

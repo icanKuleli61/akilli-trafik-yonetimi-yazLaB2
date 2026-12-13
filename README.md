@@ -4,16 +4,18 @@ Gerçek bir şehir yol ağı (OpenStreetMap) üzerinde **birbirine bağlı 3 sin
 sabit zamanlı ve **eşik tabanlı adaptif** trafik ışığı kontrolü, üç araç tipi ve üç trafik senaryosu (S1, S2, S3)
 içeren SUMO ortamı. Bütün ayarlar `ayarlar/` klasöründeki **Python dosyalarındadır**.
 
-> Adaptif kontrol şu an Python + TraCI ile, tek süreç içinde çalışır (PDF §5'teki eşik mantığı).
-> Kafka, Spark, ClickHouse, Grafana ve Docker Compose **henüz geliştirilmemiştir**; MADQN / QMIX / MAPPO kapsam dışıdır
-> (PDF §2: makine öğrenmesi kullanılmayacak).
+> Adaptif kontrol kapalı çevrimdir: SUMO → Kafka → Spark (pencere göstergeleri) → **karar servisi** (eşik kuralı) →
+> Kafka → SUMO (TraCI). Kafka, Spark ve karar servisi Docker Compose ile çalışır. ClickHouse ve Grafana **henüz
+> eklenmedi**; MADQN / QMIX / MAPPO kapsam dışıdır (PDF §2: makine öğrenmesi kullanılmayacak).
 
 ## En hızlı yol
 
 ```bash
+docker compose up -d --build                             # Kafka + Spark + karar servisi (adaptif koşular için)
 python betikler/ana.py --senaryo S1 --kontrol sabit      # S1, sabit zamanlı, tohum 42
-python betikler/ana.py --senaryo S2 --kontrol adaptif    # S2, adaptif kontrol
-python betikler/ana.py --deney                           # bütün deney: S1-S3 x sabit/adaptif x 3 tohum (~6 dk)
+python betikler/ana.py --senaryo S2 --kontrol adaptif    # S2, adaptif kontrol (kararlar karar servisinden, ~2.5 dk)
+python betikler/ana.py --deney                           # bütün deney: S1-S3 x sabit/adaptif x 3 tohum (~25 dk)
+python betikler/ana.py --senaryo S2 --kontrol adaptif --karar yerel   # Docker'sız: karar SUMO ile aynı süreçte
 ```
 
 Sonuç tablosu: [`sonuclar/kontrol_karsilastirma.md`](sonuclar/kontrol_karsilastirma.md) (sabit ↔ adaptif, yüzde değişim).
@@ -41,7 +43,8 @@ izin verilmeyen yeşil süresi varsa çalıştırma durur ve nedenini yazar). A�
 | Adaptif kuyruk eşikleri, pencere, hysteresis | `ayarlar/adaptif_ayarlar.py` | `ESIKLER["K3"] = {"orta": 20, "yuksek": 26}`, `PENCERE_S = 100` |
 | Canlı veri (TraCI → JSON Lines) açık/kapalı, kayıt aralığı | `ayarlar/canli_veri_ayarlari.py` | `"etkin": True`, `"kayit_araligi_s": 5` |
 | Kafka açık/kapalı, sunucu, topic adları | `ayarlar/kafka_ayarlari.py` | `"etkin": True`, `"sunucu": "localhost:9092"` |
-| Spark pencereleri, tolerans, zaman aşımı | `ayarlar/spark_ayarlari.py` | `"pencereler_s": [10, 60]`, `"gecikme_toleransi_s": 10` |
+| Spark pencereleri, tolerans, zaman aşımı | `ayarlar/spark_ayarlari.py` | `"pencereler_s": [10, 60, 100]`, `"gecikme_toleransi_s": 10` |
+| Kararı kim verir (servis / yerel), senkron bekleme, zaman aşımı | `ayarlar/karar_ayarlari.py` | `"kaynak": "servis"`, `"senkron": True`, `"bekleme_zaman_asimi_s": 20` |
 | Harita / kavşak tanımı | `ayarlar/harita_ayarlari.py` | Değiştirmeyin: ağın yeniden üretilmesi gerekir (`kurulum.py`) |
 
 Notlar:
@@ -65,6 +68,7 @@ Notlar:
 | `--tum-tohumlar` | `genel_ayarlar.py`'deki bütün tohumlar (42, 43, 44) |
 | `--deney` | bütün senaryolar × iki kontrol × bütün tohumlar |
 | `--gui` | sumo-gui ile aç (adaptif kontrol GUI'de de çalışır) |
+| `--karar servis\|yerel` | adaptif kontrolde kararı kim verir (varsayılan: `karar_ayarlari.py` → `servis`; aşağıya bakın) |
 
 Sonuçlar birbirinin üzerine yazılmaz:
 
@@ -144,7 +148,7 @@ SUMO ──TraCI──► canli_veri.py ──┬──► canli_veri.jsonl     
 | `trafik.kosular` | `kosu_id` | `kosu_basladi` / `kosu_bitti` olayı: senaryo, kontrol, tohum, duvar saati, gönderilen kayıt sayısı |
 
 Sabit ve adaptif koşular aynı mesaj biçimini kullanır; ayırt etmek için `kontrol` ve `kosu_id` alanları vardır.
-Sonraki aşamalarda eklenecek topic'ler (`trafik.gostergeler`, `trafik.kararlar`) ayar dosyasında not olarak durur.
+Spark göstergeleri `trafik.gostergeler`'e, karar servisinin kararları `trafik.kararlar`'a yazılır (aşağıda).
 
 **Kafka'ya ulaşılamazsa simülasyon bozulmaz** (hepsi denendi):
 
@@ -159,13 +163,13 @@ Her durumda Kafka sayıları (`gonderilen`, `teslim_edilen`, `teslim_hatasi`, `t
 `kosu_bilgisi.json` → `canli_veri.kafka` alanına yazılır. Üretici idempotenttir: yeniden gönderilen mesaj çift
 yazılmaz. Kafka hiçbir durumda simülasyon sonuçlarını değiştirmez (18 koşu Kafka açıkken bayt bayt aynı, denendi).
 
-Not: Bu aşamada Kafka **yalnızca veri taşır**; sinyal kararları hâlâ `adaptif_kontrol.py` içinde verilir.
+Not: Adaptif koşularda sinyal kararları karar servisinde verilir ve Kafka üzerinden SUMO'ya döner (aşağıda).
 
 ## Pencere tabanlı analiz: Spark Structured Streaming
 
 `betikler/spark_gostergeler.py` (Docker'da, servis `spark-gostergeler`), pencere hesabı `betikler/pencere_gostergeleri.py`,
 ayarlar `ayarlar/spark_ayarlari.py`. Spark, `trafik.olcumler`'i okur; K1, K2, K3 için **simülasyon zamanına göre**
-10 s ve 60 s'lik örtüşmeyen pencerelerde gösterge üretir, terminale yazar ve `trafik.gostergeler` topic'ine gönderir.
+10 s, 60 s ve 100 s'lik örtüşmeyen pencerelerde gösterge üretir (100 s = karar penceresi), terminale yazar ve `trafik.gostergeler` topic'ine gönderir.
 Kararlar Spark'ta verilmez (PDF §4: analiz ve kontrol katmanları ayrı).
 
 ```bash
@@ -216,12 +220,59 @@ Veri sorunları:
 | Spark yeniden başlar | Checkpoint'ten (offset'ler + durumlar, `spark-veri` volume'u) kaldığı yerden devam eder |
 | Kafka'ya yazma | En az bir kez: arızada bir gösterge iki kez yazılabilir; tüketici `(kosu_id, kavsak, pencere_s, pencere_baslangic_s)` ile tekilleştirmeli |
 
+## Karar servisi (kapalı çevrim)
+
+`betikler/karar_servisi.py` (Docker'da, servis `karar-servisi`), kural `betikler/esik_karari.py`, SUMO tarafı
+`betikler/adaptif_kontrol.py` → `ServisKontrolcu`. Ayarlar: `ayarlar/karar_ayarlari.py`, `ayarlar/adaptif_ayarlar.py`.
+PDF §4 gereği analiz (Spark) ve kontrol (karar servisi) ayrıdır; Spark yalnızca gösterge üretir, karar servisi
+TraCI/SUMO bilmez, yalnızca Kafka ile konuşur.
+
+```
+SUMO ─TraCI─► canli_veri.py ─► trafik.olcumler ─► Spark (100 s pencere: ana/yan kol ort. kuyruk) ─► trafik.gostergeler
+  ▲                                                                                                       │
+  └─TraCI setProgram── ServisKontrolcu ◄── trafik.kararlar ◄── karar_servisi.py (eşik kuralı, kavşak başına durum) ◄┘
+```
+
+```bash
+docker compose up -d --build                      # kafka + spark-gostergeler + karar-servisi
+python betikler/ana.py --senaryo S2 --kontrol adaptif
+docker compose logs -f karar-servisi              # plan değişiklikleri: "K3 500 s: A -> C (düzey yuksek, ...)"
+python betikler/kafka_tuket.py --topic kararlar --ozet
+```
+
+- Karar servisi her 100 s pencerenin her kavşağı için **bir karar mesajı** yazar (plan değişmese de): düzey,
+  ardışık pencere sayaçları, etkin ve hedef plan, `plan_degisimi`, zaman damgaları. Alanlar `karar_servisi.py` başında.
+- **Senkron mod (varsayılan):** Simülasyon gerçek zamandan ~300 kat hızlı akar; 2–3 s'de dönen bir karar trafikte
+  ~15 dakika geç kalırdı. Bu yüzden SUMO, her pencere sonunda (Spark'ın pencereyi kapatması için +10 s sonra) o
+  pencerenin üç kavşak kararını bekler, sonra devam eder. Böylece koşular **tekrarlanabilir** (aynı tohumla iki koşu
+  bayt bayt aynı, denendi) ve her pencerede gerçek gecikme ölçülür. `"senkron": False` ile simülasyon beklemez,
+  `hiz_carpani` kadar yavaşlatılır (canlı izleme / gösterim için).
+- Karar, yerel kontrolde olduğu gibi bir sonraki döngü başında (faz 0) uygulanır.
+- **Gecikme ölçümü** (`karar_gecikmeleri.csv` ve `kosu_bilgisi.json` → `adaptif.servis.gecikme`): her karar için
+  ölçümün SUMO'da yazıldığı an → Spark göstergesi → karar → kararın SUMO'ya ulaşması → uygulanması. S2, tohum 42:
+
+  | Parça | Ortalama | p95 |
+  |---|---|---|
+  | SUMO → Spark göstergesi | 2.27 s | 2.84 s |
+  | Spark → karar servisi | 0.23 s | 0.32 s |
+  | karar servisi → SUMO | 0.01 s | 0.003 s |
+  | **Uçtan uca (ölçüm → karar SUMO'da)** | **2.51 s** | **2.99 s** |
+
+  Gecikmenin çoğu Spark'ın mikro-parti aralığından (`tetik_araligi` = 1 s) gelir. Koşu ~140 s sürer (yerelde ~20 s).
+- **Hata durumları:** Kafka'ya ulaşılamazsa adaptif koşu başlamaz (karar servisi Kafka'sız çalışamaz). Bir pencerenin
+  kararı 20 s'de gelmezse o kavşakta plan değişmez ve `eksik_karar` sayılır; 2 pencere üst üste hiç karar gelmezse
+  koşu hata ile durur (anlamsız bir "adaptif" sonuç üretilmez). Aynı gösterge iki kez gelirse karar servisi ikincisini atar.
+- **Servis ↔ yerel farkı:** Kural aynıdır (`esik_karari.py`), ölçüm biraz farklıdır: yerel kontrol kuyruğu her 1 s'de,
+  Spark canlı verinin 5 s'lik örneklerinden ortalar; servis kararı pencere kapandıktan sonra (+10 s) gelir.
+  S2 tohum 42: yerel 13, servis 16 plan değişikliği; ort. seyahat süresi 304.2 → 310.9 s.
+  `--karar yerel` ile önceki yöntem (Docker'sız) aynen çalışır; çıktıları değişiklikten önceki koşularla bayt bayt aynıdır.
+
 ## Adaptif kontrol nasıl çalışır?
 
-`betikler/adaptif_kontrol.py`, ayarlar `ayarlar/adaptif_ayarlar.py` (PDF §5):
+Kural `betikler/esik_karari.py`, ayarlar `ayarlar/adaptif_ayarlar.py` (PDF §5). Karar servisinde ve yerel kontrolde aynıdır:
 
-1. **Ölçüm (TraCI):** Her adımda her kavşağın giriş şeritlerindeki 150 m'lik E2 detektörlerinden duran araç sayısı
-   okunur; kollar `KOLLAR` ile "ana" (Milli Egemenlik Cd.) ve "yan" olarak toplanır.
+1. **Ölçüm:** Her kavşağın giriş şeritlerindeki 150 m'lik E2 detektörlerinden duran araç sayısı; kollar `KOLLAR` ile
+   "ana" (Milli Egemenlik Cd.) ve "yan" olarak toplanır (servis: Spark'ın `ana_/yan_ort_kuyruk_arac` göstergesi).
 2. **Pencere:** Her `PENCERE_S` = 100 s'de (bir sinyal döngüsü) ortalama alınır → kavşak düzeyi düşük / orta / yüksek
    (`ESIKLER`: "orta" ≈ S1'deki ortalama kuyruk, "yüksek" ≈ S1'deki pencerelerin %90'lık dilimi).
 3. **Karar:** "yüksek" `ARDISIK_PENCERE` = 2 kez üst üste → kuyruk ana caddede fazlaysa **B** (ana cadde ağırlıklı),
@@ -330,9 +381,10 @@ Bu depo, mimarideki **"Gerçek Yol Ağı ve Senaryo"** ile **"SUMO / TraCI"** ku
 TrafficProject/
 ├── S1_GUI_ac.bat, S2_GUI_ac.bat, S3_GUI_ac.bat    sumo-gui başlatıcıları (üç kavşak görünümü)
 ├── GUI_gorunum_secerek_ac.bat      senaryo + görünüm (üç kavşak / K1 / K2 / K3 yakın) seçmeli başlatıcı
-├── docker-compose.yml              servisler: Kafka, Spark (spark-gostergeler)
+├── docker-compose.yml              servisler: Kafka, Spark (spark-gostergeler), karar servisi (karar-servisi)
 ├── docker/spark/Dockerfile         Spark imajı (apache/spark 3.5.6 + Kafka bağlayıcısı + pandas/pyarrow)
-├── ayarlar/                        TÜM ayarlar (Python): genel, araç, senaryo, sinyal, adaptif, harita, canlı veri, Kafka, Spark
+├── docker/karar/Dockerfile         karar servisi imajı (python 3.12-slim + confluent-kafka)
+├── ayarlar/                        TÜM ayarlar (Python): genel, araç, senaryo, sinyal, adaptif, harita, canlı veri, Kafka, Spark, karar
 ├── yapilandirma/ayarlar.yaml       ARTIK KULLANILMIYOR (geçiş denetimi için saklandı)
 ├── haritalar/secilen_bolge/        OSM ham verisi, kırpılmış OSM, tam ağ (adapazari_uc_kavsak.net.xml),
 │                                   simülasyon ağı (adapazari_uc_kavsak_sade.net.xml), binalar (.poly.xml),
@@ -359,7 +411,8 @@ bütün yollar proje köküne göredir, internet bağlantısı gerekmez.
    (Windows kurucusu bunu kendisi yapar). `sumo-gui` komutunun PATH'te olduğunu `sumo-gui --version` ile kontrol edin.
 2. Python 3.10+ ile: `pip install -r requirements.txt`
    Kafka ve Spark için ayrıca [Docker Desktop](https://www.docker.com/products/docker-desktop/) ve `docker compose up -d --build`
-   (Kafka çalışmıyorsa simülasyon yine çalışır, yalnızca uyarı yazar).
+   (Kafka çalışmıyorsa sabit koşular yine çalışır, yalnızca uyarı yazar; adaptif koşular karar servisi için
+   Kafka ister, Docker'sız denemek için `--karar yerel`).
 3. Simülasyonu açın: Windows'ta `S1_GUI_ac.bat`, `S2_GUI_ac.bat`, `S3_GUI_ac.bat`; Linux/macOS'ta
    `sumo-gui -c simulasyon/senaryolar/S1_normal/S1_normal.sumocfg` (S2, S3 için tablodaki komutlar).
 4. Metrikleri ve doğrulamayı üretmek için (koşu çıktıları depoda değildir, ~40 MB):
@@ -392,7 +445,9 @@ python betikler/ekran_goruntusu_al.py                         # sumo-gui ekran g
 | `osm_kirp.py` | OSM'yi alan kutusuna kırpar (ham veri değişmez) |
 | `ag_olustur.py` | netconvert (koridor çokgeni, OSM sinyalleri), K3 düğüm birleştirme, U dönüşü kaldırma, K1–K3 adlandırma, polyconvert |
 | `ana.py` | **Ana çalıştırma betiği**: senaryo × kontrol × tohum, sinyal/rota güncelliği, sonuç tabloları |
-| `adaptif_kontrol.py` | Eşik tabanlı adaptif kontrolcü (TraCI): ölçüm, pencere, düzey, plan seçimi, güvenlik denetimi |
+| `adaptif_kontrol.py` | Adaptif kontrolün SUMO tarafı (TraCI): karar servisinden kararı alır ya da yerel karar verir; döngü başında uygulama, güvenlik denetimi, gecikme kaydı |
+| `esik_karari.py` | Eşik kuralı (saf Python): düzey, ardışık pencere, hysteresis, minimum kontrol aralığı, A/B/C seçimi |
+| `karar_servisi.py` | Karar servisi (Docker): `trafik.gostergeler` → eşik kuralı → `trafik.kararlar` |
 | `canli_veri.py` | Sabit ve adaptif için ortak TraCI döngüsü; 22 E2 detektöründen canlı ölçüm → JSONL (+ Kafka) |
 | `kafka_yayinci.py` | Canlı kayıtları Kafka'ya gönderen üretici (topic oluşturma, hata yönetimi, teslim sayıları) |
 | `kafka_tuket.py` | Kafka topic'lerini okuyan izleme/test aracı (`--ozet`, `--topic kosular`, `--sayi N`) |
@@ -533,10 +588,13 @@ Hocanın isterlerine göre madde madde durum, OSM doğrulaması ve görsel değe
 
 ## Bilinen sınırlamalar
 
-- **Adaptif kontrol şu an tek süreçtir (TraCI).** Ölçümler Kafka'ya, Spark göstergeleri `trafik.gostergeler`'e akıyor,
-  ancak PDF §4'teki ayrı karar servisi → SUMO zinciri henüz yok; karar mantığı (`adaptif_kontrol.py`) bu servislere taşınacak
-  biçimde ayrı tutuldu. SUMO kaydı → Spark göstergesi gecikmesi ölçülüyor (`gecikme_s`, canlıda medyan ~1.5 s),
-  kararın uygulanmasına kadarki uçtan uca gecikme henüz ölçülmüyor.
+- **Senkron kapalı çevrim.** Simülasyon her pencere sonunda kararı bekler (yukarıda); sonuçlar gerçek zamanlı bir
+  sistemin "karar zamanında geldi" durumunu temsil eder. Ölçülen gecikme (~2.5 s) duvar saatidir; bekleme sırasında
+  simülasyon zamanı ilerlemez.
+- **Karar servisinin durumu bellektedir.** Servis bir koşunun ortasında yeniden başlarsa o koşunun ardışık pencere
+  sayaçları sıfırlanır. Minimum kontrol aralığı karar anına (pencere bitişi) göre sayılır.
+- **Saat farkı:** Gecikme Windows ve Docker (WSL2) saatleri arasındaki farkları içerir; ölçümde bu fark milisaniye
+  düzeyindedir.
 - **Bekleme süresi ağa giriş gecikmesini içermez.** S2/S3'te araçların bir kısmı giriş şeridi dolu olduğu için ağın
   dışında bekler (S3'te kapatılan `89795741#1` aynı zamanda MEC güneybatı giriş kenarıdır). Bu yüzden tablolarda
   `ort_giris_gecikmesi_s` ve `giremeyen_arac` ayrıca raporlanır; karşılaştırmada ikisi birlikte okunmalıdır.
