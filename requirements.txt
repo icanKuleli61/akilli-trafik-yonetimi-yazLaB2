@@ -1,3 +1,4 @@
 # Python bağımlılıkları (SUMO ayrıca kurulmalı ve SUMO_HOME tanımlı olmalı; traci/sumolib SUMO ile gelir)
 # Ayarlar ayarlar/ klasöründeki Python dosyalarındadır (YAML kullanılmaz).
 matplotlib>=3.7
+confluent-kafka>=2.6     # Kafka üreticisi (betikler/kafka_yayinci.py)

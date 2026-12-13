@@ -1,6 +1,7 @@
 """Canlı veri toplama (TraCI) ve sabit / adaptif koşular için ortak TraCI çalıştırma döngüsü.
 
 Ayarlar: ayarlar/canli_veri_ayarlari.py. Çıktı: sonuclar/<senaryo>/<sabit|adaptif>/t<tohum>/canli_veri.jsonl
+Kafka açıksa (ayarlar/kafka_ayarlari.py) her kayıt ayrıca trafik.olcumler topic'ine gönderilir (kafka_yayinci.py).
 
 Her `kayit_araligi_s` simülasyon saniyesinde, K1-K3'ün her E2 detektörü (bir giriş şeridi, durma çizgisinden geriye
 150 m) için bir satır yazılır. Değerler o adımın ANLIK değerleridir (ortalama değildir; pencereleme sonraki
@@ -44,9 +45,10 @@ DETEKTOR_DEGISKENLERI = (tc.LAST_STEP_VEHICLE_NUMBER, tc.LAST_STEP_VEHICLE_HALTI
 
 
 class CanliVeriToplayici:
-    def __init__(self, ay, kosu, dosya):
-        """kosu: {"senaryo": ..., "kontrol": ..., "tohum": ...}"""
+    def __init__(self, ay, kosu, dosya, yayinci=None):
+        """kosu: {"senaryo": ..., "kontrol": ..., "tohum": ...}; yayinci: KafkaYayinci ya da None"""
         self.ay = ay
+        self.yayinci = yayinci
         self.kosu = kosu
         self.dosya = dosya
         self.aralik = ay["canli_veri"]["kayit_araligi_s"]
@@ -105,6 +107,8 @@ class CanliVeriToplayici:
             }
             self.f.write(json.dumps(kayit, ensure_ascii=False) + "\n")
             self.kayit_sayisi += 1
+            if self.yayinci:
+                self.yayinci.gonder(kayit)
 
     def kapat(self):
         if self.f:
@@ -119,8 +123,14 @@ class CanliVeriToplayici:
 
 def traci_kos(komut, ay, kosu, canli_dosya=None, kontrolcu=None):
     """SUMO'yu TraCI ile çalıştırır. Her adımda önce kontrolcü (adaptif ise), sonra canlı veri toplayıcı çalışır.
-    Döngü, adaptif kontrolün önceden kullandığı döngünün aynısıdır. Dönüş: canlı veri özeti (ya da None)."""
-    toplayici = CanliVeriToplayici(ay, kosu, canli_dosya) if canli_dosya else None
+    Döngü, adaptif kontrolün önceden kullandığı döngünün aynısıdır. Dönüş: canlı veri özeti (ya da None);
+    Kafka açıksa özette "kafka" alanı (gönderilen / teslim edilen / hata sayıları) bulunur."""
+    yayinci = None
+    if canli_dosya and ay["kafka"]["etkin"]:
+        from kafka_yayinci import KafkaYayinci
+        yayinci = KafkaYayinci(ay, kosu)
+        yayinci.baglan()                # ulaşılamazsa uyarı yazar; koşu Kafka'sız sürer
+    toplayici = CanliVeriToplayici(ay, kosu, canli_dosya, yayinci) if canli_dosya else None
     traci.start(komut)
     try:
         if kontrolcu:
@@ -138,4 +148,10 @@ def traci_kos(komut, ay, kosu, canli_dosya=None, kontrolcu=None):
         if toplayici:
             toplayici.kapat()
         traci.close()
-    return toplayici.ozet() if toplayici else None
+        kafka_durum = yayinci.kapat({"kayit_sayisi": toplayici.kayit_sayisi}) if yayinci else None
+    if not toplayici:
+        return None
+    ozet = toplayici.ozet()
+    if kafka_durum is not None:
+        ozet["kafka"] = kafka_durum
+    return ozet

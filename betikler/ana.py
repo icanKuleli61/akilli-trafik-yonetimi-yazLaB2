@@ -16,6 +16,7 @@ Her çalıştırmada:
      kontrol_karsilastirma.md yeniden üretilir.
 """
 import argparse
+import logging
 
 from ortak import KONTROLLER, ayarlari_oku
 
@@ -33,6 +34,7 @@ def main(varsayilan_kontrol="sabit"):
                    help="bütün deney: bütün senaryolar x sabit/adaptif x bütün tohumlar")
     p.add_argument("--gui", action="store_true", help="sumo-gui ile aç")
     a = p.parse_args()
+    logging.basicConfig(level=logging.WARNING, format="    [%(levelname)s] %(name)s: %(message)s")
     if a.deney:
         a.senaryo, a.kontrol, a.tum_tohumlar = "hepsi", "hepsi", True
 

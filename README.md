@@ -40,6 +40,8 @@ izin verilmeyen yeşil süresi varsa çalıştırma durur ve nedenini yazar). A�
 | Adaptif B/C planları | `ayarlar/adaptif_ayarlar.py` → `PLANLAR` | K3 `"B": [36, 12, 9, 7, 11]` (A ile aynı toplam) |
 | Adaptif kuyruk eşikleri, pencere, hysteresis | `ayarlar/adaptif_ayarlar.py` | `ESIKLER["K3"] = {"orta": 20, "yuksek": 26}`, `PENCERE_S = 100` |
 | Canlı veri (TraCI → JSON Lines) açık/kapalı, kayıt aralığı | `ayarlar/canli_veri_ayarlari.py` | `"etkin": True`, `"kayit_araligi_s": 5` |
+| Kafka açık/kapalı, sunucu, topic adları | `ayarlar/kafka_ayarlari.py` | `"etkin": True`, `"sunucu": "localhost:9092"` |
+| Spark pencereleri, tolerans, zaman aşımı | `ayarlar/spark_ayarlari.py` | `"pencereler_s": [10, 60]`, `"gecikme_toleransi_s": 10` |
 | Harita / kavşak tanımı | `ayarlar/harita_ayarlari.py` | Değiştirmeyin: ağın yeniden üretilmesi gerekir (`kurulum.py`) |
 
 Notlar:
@@ -111,8 +113,108 @@ geriye 150 m) anlık ölçümü `canli_veri.jsonl` dosyasına yazılır; her sat
   olabilir; değerler düzeltilmeden yazılır.
 - Toplayıcı yalnızca okuma yapar: canlı veri açıkken sabit ve adaptif koşuların sonuçları TraCI'sız koşularla
   bayt bayt aynıdır (denendi). `"etkin": False` yapılırsa sabit kontrol eski yolla (TraCI'sız) çalışır.
-- Maliyet: bir koşu ~10–15 s uzar. 18 koşuluk deney ~6 dk sürer (önceden ~3.5 dk); dosyalar toplam ~130 MB'tır,
+- Maliyet: bir koşu ~10–15 s uzar. 18 koşuluk deney ~6–7 dk sürer (önceden ~3.5 dk); dosyalar toplam ~130 MB'tır,
   git'e girmez.
+
+## Gerçek zamanlı veri akışı: Kafka
+
+Canlı veri toplayıcısı her kaydı JSONL dosyasına yazdıktan sonra **aynı kaydı** Kafka'ya da gönderir
+(`betikler/kafka_yayinci.py`, ayarlar `ayarlar/kafka_ayarlari.py`). Kafka, Docker Compose ile çalışır:
+
+```bash
+docker compose up -d                                   # Kafka'yı başlat (Docker Desktop açık olmalı)
+docker compose ps                                      # trafik-kafka "healthy" olmalı
+python betikler/ana.py --senaryo S2 --kontrol adaptif  # koşu: kayıtlar JSONL + Kafka
+python betikler/kafka_tuket.py --ozet                  # Kafka'daki mesajlar: koşu / kavşak başına sayılar
+python betikler/kafka_tuket.py --topic kosular         # koşu başladı / bitti olayları
+python betikler/kafka_tuket.py --sayi 3                # ilk 3 ölçüm mesajı (JSON)
+docker compose down                                    # durdur (mesajlar container silinince gider)
+```
+
+```
+SUMO ──TraCI──► canli_veri.py ──┬──► canli_veri.jsonl            (her koşunun klasöründe, eskisi gibi)
+ (sabit / adaptif)  (22 E2, 5 s)└──► kafka_yayinci.py ──► Kafka (localhost:9092, docker-compose.yml)
+                                                            ├─ trafik.olcumler  3 bölüm, anahtar = kavşak
+                                                            └─ trafik.kosular   1 bölüm, anahtar = kosu_id
+```
+
+| Topic | Anahtar | İçerik |
+|---|---|---|
+| `trafik.olcumler` | `K1` / `K2` / `K3` | JSONL satırının aynısı + `"sema": 1`, `"kosu_id"` (ör. `S2_adaptif_t42_20261212T153322`). Bir kavşağın bütün mesajları aynı bölüme gider, sırası korunur |
+| `trafik.kosular` | `kosu_id` | `kosu_basladi` / `kosu_bitti` olayı: senaryo, kontrol, tohum, duvar saati, gönderilen kayıt sayısı |
+
+Sabit ve adaptif koşular aynı mesaj biçimini kullanır; ayırt etmek için `kontrol` ve `kosu_id` alanları vardır.
+Sonraki aşamalarda eklenecek topic'ler (`trafik.gostergeler`, `trafik.kararlar`) ayar dosyasında not olarak durur.
+
+**Kafka'ya ulaşılamazsa simülasyon bozulmaz** (hepsi denendi):
+
+| Durum | Ne olur |
+|---|---|
+| Kafka kapalıyken koşu başlar | 3 s içinde uyarı yazılır, koşu Kafka'sız sürer; JSONL ve sonuçlar tam |
+| Koşu sırasında Kafka kısa süre kapanıp açılır | Mesajlar istemcide bekler, Kafka gelince teslim edilir (denemede 19 800/19 800, çift mesaj yok) |
+| Koşu sırasında Kafka kapanır, geri gelmez | Koşu biter; kapanışta en çok 15 s beklenir, teslim edilemeyen mesaj sayısı yazılır |
+| `"etkin": False` | Kafka'ya hiç bağlanılmaz |
+
+Her durumda Kafka sayıları (`gonderilen`, `teslim_edilen`, `teslim_hatasi`, `teslim_bekleyen`, `hata`)
+`kosu_bilgisi.json` → `canli_veri.kafka` alanına yazılır. Üretici idempotenttir: yeniden gönderilen mesaj çift
+yazılmaz. Kafka hiçbir durumda simülasyon sonuçlarını değiştirmez (18 koşu Kafka açıkken bayt bayt aynı, denendi).
+
+Not: Bu aşamada Kafka **yalnızca veri taşır**; sinyal kararları hâlâ `adaptif_kontrol.py` içinde verilir.
+
+## Pencere tabanlı analiz: Spark Structured Streaming
+
+`betikler/spark_gostergeler.py` (Docker'da, servis `spark-gostergeler`), pencere hesabı `betikler/pencere_gostergeleri.py`,
+ayarlar `ayarlar/spark_ayarlari.py`. Spark, `trafik.olcumler`'i okur; K1, K2, K3 için **simülasyon zamanına göre**
+10 s ve 60 s'lik örtüşmeyen pencerelerde gösterge üretir, terminale yazar ve `trafik.gostergeler` topic'ine gönderir.
+Kararlar Spark'ta verilmez (PDF §4: analiz ve kontrol katmanları ayrı).
+
+```bash
+docker compose up -d --build                     # kafka + spark-gostergeler (ilk derleme birkaç dakika)
+python betikler/ana.py --senaryo S2 --kontrol adaptif
+docker compose logs -f spark-gostergeler         # kavşak göstergeleri (aşağıdaki gibi)
+python betikler/kafka_tuket.py --topic gostergeler --sayi 3
+SPARK_BASLANGIC=earliest docker compose up -d    # checkpoint yoksa topic'in başından işle (varsayılan: latest)
+```
+
+```
+[spark] parti 90: 99 pencere kapandı (her koşu-kavşak için son pencere gösteriliyor)
+  koşu                            kvş  pnc    sim. zaman   araç  kuyruk    ana/yan maxKuy m hız m/s dol. % bekl. s kapsam  program    gecikme s
+  S2_adaptif_t42_20261212T161239  K2    10   1120-1130     74.0    67.0   63.0/4.0      142    0.70   36.9    22.6   1.00  adaptif_B       0.55
+  S2_adaptif_t42_20261212T161239  K3    60   1020-1080     54.2    33.2  13.3/19.9       84    2.68   20.8    17.8   1.00  adaptif_B       0.85
+[spark] partiler 88-94: 6138 kayıt işlendi, işleme hızı 1288 kayıt/s (parti süresi toplam 4.8 s)
+```
+
+Göstergeler (yalnızca mesajlarda gerçekten bulunan alanlardan; tanımlar `pencere_gostergeleri.py` başında):
+
+| Gösterge | Hesap |
+|---|---|
+| `ort_arac`, `maks_arac` | Her örnek anında kavşağın şeritlerindeki araç toplamı → pencere ortalaması / en büyüğü |
+| `ort_kuyruk_arac`, `maks_kuyruk_arac`, `ana_/yan_ort_kuyruk_arac` | Aynısı, duran araç (adaptif kontrolcünün kuyruk tanımı); ana / yan kol ayrı |
+| `maks_kuyruk_m` | Tek şeritte görülen en uzun kuyruk (m). ~150 m = detektör doldu |
+| `ort_hiz_ms` | Araç sayısıyla ağırlıklı ortalama hız |
+| `ort_doluluk_yuzde`, `maks_doluluk_yuzde` | Şerit doluluklarının ortalaması / en büyüğü |
+| `ort_bekleme_s` | Araç sayısıyla ağırlıklı ortalama anlık bekleme |
+| `program`, `program_sayisi` | Penceredeki son sinyal programı; pencerede görülen program sayısı |
+| `kapsam`, `ornek_sayisi`, `kayit_sayisi` | Veri tamlığı: kayıt ÷ (beklenen örnek × detektör sayısı); 1 = eksiksiz |
+| `gecikme_s` | Gösterge üretildiği an − penceredeki en yeni kaydın SUMO'da yazıldığı an |
+
+**Neden simülasyon zamanı ve koşu-kavşak başına durum?** Simülasyon gerçek zamandan ~200 kat hızlı akar; duvar
+saatiyle 10 s'lik bir pencere trafikte ~2000 s olurdu. Spark'ın `withWatermark`'ı ise bütün akış için tektir: art arda
+gelen koşularda simülasyon zamanı 0'dan yeniden başladığından ikinci koşunun bütün kayıtları "geç" sayılıp atılırdı.
+Bu yüzden `groupBy(kosu_id, kavsak).applyInPandasWithState(...)` ile her koşu-kavşak kendi filigranını tutar: en yeni
+`zaman_s` − 10 s'yi geçen pencere kapanır ve **bir kez** yayımlanır. 30 s veri gelmezse (koşu bitti) son pencereler
+`kapanis: "zaman_asimi"` ile kapatılır.
+
+Veri sorunları:
+
+| Durum | Davranış |
+|---|---|
+| Aynı ölçüm iki kez gelir | Durum içinde atılır, `gec_veya_tekrar_toplam` artar |
+| Pencere kapandıktan sonra gelen kayıt | Atılır ve sayılır (pencere ikinci kez yayımlanmaz) |
+| Eksik detektör / boş aralık | Pencere yine yayımlanır; `kapsam` < 1 (tam boşsa ölçümler `null`) |
+| Bozuk JSON, `sema` ≠ 1, kimlik alanı boş | Atılır; terminalde sayısı yazılır |
+| Spark yeniden başlar | Checkpoint'ten (offset'ler + durumlar, `spark-veri` volume'u) kaldığı yerden devam eder |
+| Kafka'ya yazma | En az bir kez: arızada bir gösterge iki kez yazılabilir; tüketici `(kosu_id, kavsak, pencere_s, pencere_baslangic_s)` ile tekilleştirmeli |
 
 ## Adaptif kontrol nasıl çalışır?
 
@@ -228,7 +330,9 @@ Bu depo, mimarideki **"Gerçek Yol Ağı ve Senaryo"** ile **"SUMO / TraCI"** ku
 TrafficProject/
 ├── S1_GUI_ac.bat, S2_GUI_ac.bat, S3_GUI_ac.bat    sumo-gui başlatıcıları (üç kavşak görünümü)
 ├── GUI_gorunum_secerek_ac.bat      senaryo + görünüm (üç kavşak / K1 / K2 / K3 yakın) seçmeli başlatıcı
-├── ayarlar/                        TÜM ayarlar (Python): genel, araç, senaryo, sinyal, adaptif, harita
+├── docker-compose.yml              servisler: Kafka, Spark (spark-gostergeler)
+├── docker/spark/Dockerfile         Spark imajı (apache/spark 3.5.6 + Kafka bağlayıcısı + pandas/pyarrow)
+├── ayarlar/                        TÜM ayarlar (Python): genel, araç, senaryo, sinyal, adaptif, harita, canlı veri, Kafka, Spark
 ├── yapilandirma/ayarlar.yaml       ARTIK KULLANILMIYOR (geçiş denetimi için saklandı)
 ├── haritalar/secilen_bolge/        OSM ham verisi, kırpılmış OSM, tam ağ (adapazari_uc_kavsak.net.xml),
 │                                   simülasyon ağı (adapazari_uc_kavsak_sade.net.xml), binalar (.poly.xml),
@@ -254,6 +358,8 @@ bütün yollar proje köküne göredir, internet bağlantısı gerekmez.
 1. [SUMO 1.28](https://sumo.dlr.de/docs/Downloads.php) kurun ve `SUMO_HOME` ortam değişkenini tanımlayın
    (Windows kurucusu bunu kendisi yapar). `sumo-gui` komutunun PATH'te olduğunu `sumo-gui --version` ile kontrol edin.
 2. Python 3.10+ ile: `pip install -r requirements.txt`
+   Kafka ve Spark için ayrıca [Docker Desktop](https://www.docker.com/products/docker-desktop/) ve `docker compose up -d --build`
+   (Kafka çalışmıyorsa simülasyon yine çalışır, yalnızca uyarı yazar).
 3. Simülasyonu açın: Windows'ta `S1_GUI_ac.bat`, `S2_GUI_ac.bat`, `S3_GUI_ac.bat`; Linux/macOS'ta
    `sumo-gui -c simulasyon/senaryolar/S1_normal/S1_normal.sumocfg` (S2, S3 için tablodaki komutlar).
 4. Metrikleri ve doğrulamayı üretmek için (koşu çıktıları depoda değildir, ~40 MB):
@@ -268,7 +374,7 @@ yeniden üretilir. Ayrıntı: [`sonuclar/proje_temizlik_raporu.md`](sonuclar/pro
 
 ## Kurulum ve yeniden üretim
 
-Gereksinimler: SUMO 1.28 (`SUMO_HOME` tanımlı), Python 3.10+, `pip install -r requirements.txt` (yalnızca matplotlib).
+Gereksinimler: SUMO 1.28 (`SUMO_HOME` tanımlı), Python 3.10+, `pip install -r requirements.txt` (matplotlib, confluent-kafka).
 Ham OSM verisi depoda olduğu için `kurulum.py` internetten indirme yapmaz.
 
 ```bash
@@ -287,6 +393,11 @@ python betikler/ekran_goruntusu_al.py                         # sumo-gui ekran g
 | `ag_olustur.py` | netconvert (koridor çokgeni, OSM sinyalleri), K3 düğüm birleştirme, U dönüşü kaldırma, K1–K3 adlandırma, polyconvert |
 | `ana.py` | **Ana çalıştırma betiği**: senaryo × kontrol × tohum, sinyal/rota güncelliği, sonuç tabloları |
 | `adaptif_kontrol.py` | Eşik tabanlı adaptif kontrolcü (TraCI): ölçüm, pencere, düzey, plan seçimi, güvenlik denetimi |
+| `canli_veri.py` | Sabit ve adaptif için ortak TraCI döngüsü; 22 E2 detektöründen canlı ölçüm → JSONL (+ Kafka) |
+| `kafka_yayinci.py` | Canlı kayıtları Kafka'ya gönderen üretici (topic oluşturma, hata yönetimi, teslim sayıları) |
+| `kafka_tuket.py` | Kafka topic'lerini okuyan izleme/test aracı (`--ozet`, `--topic kosular`, `--sayi N`) |
+| `spark_gostergeler.py` | Spark Structured Streaming servisi: `trafik.olcumler` → kavşak göstergeleri → `trafik.gostergeler` + terminal |
+| `pencere_gostergeleri.py` | Pencere hesabı (saf pandas, Spark'sız test edilebilir): filigran, tekrar/geç kayıt, kapsam |
 | `sinyal_planlari_olustur.py` | Sabit planı ve adaptif A/B/C planlarını yazar; **çakışan hareketlere aynı anda yeşil verilmediğini**, sarı geçişlerini ve min/max yeşili doğrular |
 | `ag_sadelestir.py` | Tam ağdan simülasyon ağı (K1–K3 koridoru ve kolları) + geometri / bağlantı / linkIndex doğrulaması |
 | `talep_olustur.py` | Tohumlu Poisson talebi + yan yol akışı + randomTrips arka plan (tam ağda üretilip sade ağa izdüşürülür) → duarouter; `toplam_arac` ölçeği |
@@ -422,8 +533,10 @@ Hocanın isterlerine göre madde madde durum, OSM doğrulaması ve görsel değe
 
 ## Bilinen sınırlamalar
 
-- **Adaptif kontrol şu an tek süreçtir (TraCI).** PDF §4'teki Kafka → Spark → ayrı karar servisi mimarisi henüz yok;
-  karar mantığı (`adaptif_kontrol.py`) bu servislere taşınacak biçimde ayrı tutuldu. Uçtan uca gecikme ölçülmüyor.
+- **Adaptif kontrol şu an tek süreçtir (TraCI).** Ölçümler Kafka'ya, Spark göstergeleri `trafik.gostergeler`'e akıyor,
+  ancak PDF §4'teki ayrı karar servisi → SUMO zinciri henüz yok; karar mantığı (`adaptif_kontrol.py`) bu servislere taşınacak
+  biçimde ayrı tutuldu. SUMO kaydı → Spark göstergesi gecikmesi ölçülüyor (`gecikme_s`, canlıda medyan ~1.5 s),
+  kararın uygulanmasına kadarki uçtan uca gecikme henüz ölçülmüyor.
 - **Bekleme süresi ağa giriş gecikmesini içermez.** S2/S3'te araçların bir kısmı giriş şeridi dolu olduğu için ağın
   dışında bekler (S3'te kapatılan `89795741#1` aynı zamanda MEC güneybatı giriş kenarıdır). Bu yüzden tablolarda
   `ort_giris_gecikmesi_s` ve `giremeyen_arac` ayrıca raporlanır; karşılaştırmada ikisi birlikte okunmalıdır.

@@ -65,6 +65,13 @@ def calistir(senaryo, tohum, kontrol="sabit", gui=False):
     if canli_ozet:
         print(f"    canlı veri: {canli_ozet['kayit_sayisi']} kayıt ({canli_ozet['detektor_sayisi']} detektör, "
               f"{canli_ozet['kayit_araligi_s']} s aralık) -> {canli_ozet['dosya']}")
+        kf = canli_ozet.get("kafka")
+        if kf and kf["etkin"]:
+            print(f"    kafka: {kf['teslim_edilen']}/{kf['gonderilen']} mesaj teslim edildi -> {kf['topic']} "
+                  f"(kosu_id {kf['kosu_id']}; hata {kf['teslim_hatasi']}, düşen {kf['kuyruk_dolu_dusen']}, "
+                  f"bekleyen {kf['teslim_bekleyen']})")
+        elif kf:
+            print(f"    kafka: kullanılmadı ({kf['hata']})")
     kosu_bilgisi_yaz(dizin, senaryo, kontrol, tohum, rota, adaptif_ozet, canli_ozet)
     return dizin
 

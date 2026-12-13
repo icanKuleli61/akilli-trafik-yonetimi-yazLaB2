@@ -1,0 +1,71 @@
+# Akıllı Trafik Yönetim Sistemi - servisler
+#
+#   docker compose up -d --build                Kafka + Spark'ı başlat (ilk sefer imajlar indirilir/derlenir)
+#   docker compose ps                           durum (kafka "healthy" olmalı)
+#   docker compose logs -f spark-gostergeler    Spark'ın ürettiği kavşak göstergeleri (terminal çıktısı)
+#   docker compose down                         durdur (mesajlar ve Spark checkpoint'i de silinir: down -v)
+#
+# SUMO + TraCI üreticisi bilgisayarda çalışır (python betikler/ana.py) ve Kafka'ya localhost:9092 üzerinden bağlanır.
+# Container'lar Kafka'ya kafka:29092 adresinden bağlanır. Topic adları ayarlar/kafka_ayarlari.py içindedir.
+# Akış: SUMO -> trafik.olcumler -> spark-gostergeler (10 s / 60 s pencereler) -> trafik.gostergeler
+# Sonraki aşamalar (karar servisi, ClickHouse, Grafana) bu dosyaya eklenecek.
+
+services:
+  kafka:
+    image: apache/kafka:3.9.1
+    container_name: trafik-kafka
+    ports:
+      - "9092:9092"                       # bilgisayardan (TraCI üreticisi) erişim
+    environment:
+      # Tek düğümlü KRaft kümesi (ZooKeeper yok): aynı düğüm hem broker hem controller
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      CLUSTER_ID: WcOL_RjITISLeqgUNJKUYg     # kafka-storage.sh random-uuid ile üretildi
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # İki dinleyici: container'lar arası (kafka:29092) ve bilgisayardan (localhost:9092)
+      KAFKA_LISTENERS: PLAINTEXT://:29092,CONTROLLER://:29093,PLAINTEXT_HOST://:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      # Tek broker: iç topic'lerin kopya sayısı 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # Topic'ler yalnızca açıkça oluşturulur (yanlış yazılmış bir topic adı sessizce yeni topic açmasın)
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 168        # mesajlar 7 gün saklanır
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:29092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 15s
+
+  spark-gostergeler:
+    build: ./docker/spark                   # apache/spark:3.5.6-python3 + Kafka bağlayıcısı + pandas/pyarrow
+    image: trafik-spark:3.5.6
+    container_name: trafik-spark
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_SUNUCU: kafka:29092
+      # Kod imaja kopyalanmaz: ayarlar/ ve betikler/ bağlanır; Python işçileri de modülleri buradan bulur
+      PYTHONPATH: /proje:/proje/betikler:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
+      SPARK_BASLANGIC: ${SPARK_BASLANGIC:-latest}     # ilk başlangıçta: latest (yeni mesajlar) | earliest (baştan)
+      SPARK_KONSOL: ${SPARK_KONSOL:-ozet}             # ozet | hepsi | yok
+    volumes:
+      - ./ayarlar:/proje/ayarlar:ro
+      - ./betikler:/proje/betikler:ro
+      - spark-veri:/veri/spark                        # checkpoint: Kafka offset'leri + koşu-kavşak durumları
+    ports:
+      - "4040:4040"                                   # Spark arayüzü (http://localhost:4040)
+    command: ["/opt/spark/bin/spark-submit", "--master", "local[2]", "--driver-memory", "1g",
+              "--conf", "spark.sql.execution.arrow.pyspark.enabled=true",
+              "/proje/betikler/spark_gostergeler.py"]
+    restart: unless-stopped
+
+volumes:
+  spark-veri:
