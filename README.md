@@ -5,13 +5,14 @@ sabit zamanlı ve **eşik tabanlı adaptif** trafik ışığı kontrolü, üç a
 içeren SUMO ortamı. Bütün ayarlar `ayarlar/` klasöründeki **Python dosyalarındadır**.
 
 > Adaptif kontrol kapalı çevrimdir: SUMO → Kafka → Spark (pencere göstergeleri) → **karar servisi** (eşik kuralı) →
-> Kafka → SUMO (TraCI). Kafka, Spark ve karar servisi Docker Compose ile çalışır. ClickHouse ve Grafana **henüz
-> eklenmedi**; MADQN / QMIX / MAPPO kapsam dışıdır (PDF §2: makine öğrenmesi kullanılmayacak).
+> Kafka → SUMO (TraCI). Bütün ölçüm, gösterge ve kararlar **ClickHouse**'ta saklanır. Kafka, Spark, karar servisi ve
+> ClickHouse Docker Compose ile çalışır. Grafana **henüz eklenmedi**; MADQN / QMIX / MAPPO kapsam dışıdır
+> (PDF §2: makine öğrenmesi kullanılmayacak).
 
 ## En hızlı yol
 
 ```bash
-docker compose up -d --build                             # Kafka + Spark + karar servisi (adaptif koşular için)
+docker compose up -d --build                             # Kafka + Spark + karar servisi + ClickHouse
 python betikler/ana.py --senaryo S1 --kontrol sabit      # S1, sabit zamanlı, tohum 42
 python betikler/ana.py --senaryo S2 --kontrol adaptif    # S2, adaptif kontrol (kararlar karar servisinden, ~2.5 dk)
 python betikler/ana.py --deney                           # bütün deney: S1-S3 x sabit/adaptif x 3 tohum (~25 dk)
@@ -45,6 +46,7 @@ izin verilmeyen yeşil süresi varsa çalıştırma durur ve nedenini yazar). A�
 | Kafka açık/kapalı, sunucu, topic adları | `ayarlar/kafka_ayarlari.py` | `"etkin": True`, `"sunucu": "localhost:9092"` |
 | Spark pencereleri, tolerans, zaman aşımı | `ayarlar/spark_ayarlari.py` | `"pencereler_s": [10, 60, 100]`, `"gecikme_toleransi_s": 10` |
 | Kararı kim verir (servis / yerel), senkron bekleme, zaman aşımı | `ayarlar/karar_ayarlari.py` | `"kaynak": "servis"`, `"senkron": True`, `"bekleme_zaman_asimi_s": 20` |
+| ClickHouse bağlantısı (sorgu için) | `ayarlar/clickhouse_ayarlari.py` | `"url": "http://localhost:8123"`, kullanıcı / şifre `trafik` |
 | Harita / kavşak tanımı | `ayarlar/harita_ayarlari.py` | Değiştirmeyin: ağın yeniden üretilmesi gerekir (`kurulum.py`) |
 
 Notlar:
@@ -267,6 +269,37 @@ python betikler/kafka_tuket.py --topic kararlar --ozet
   S2 tohum 42: yerel 13, servis 16 plan değişikliği; ort. seyahat süresi 304.2 → 310.9 s.
   `--karar yerel` ile önceki yöntem (Docker'sız) aynen çalışır; çıktıları değişiklikten önceki koşularla bayt bayt aynıdır.
 
+## Veri saklama: ClickHouse
+
+ClickHouse (Docker'da, servis `clickhouse`) Kafka topic'lerini **kendisi** okur (Kafka tablo motoru + materialized
+view); araya ayrı bir yazma servisi girmez. Şema: `docker/clickhouse/init/01_tablolar.sh` (ilk başlangıçta bir kez
+çalışır). Bağlantı: `http://localhost:8123`, veritabanı / kullanıcı / şifre `trafik` (`ayarlar/clickhouse_ayarlari.py`).
+
+| Tablo | Kaynak topic | İçerik | Sıralama anahtarı |
+|---|---|---|---|
+| `olcumler` | `trafik.olcumler` | şerit bazında canlı E2 ölçümleri | `(kosu_id, kavsak, zaman_s, detektor)` |
+| `gostergeler` | `trafik.gostergeler` | Spark pencere göstergeleri (10 / 60 / 100 s) | `(kosu_id, kavsak, pencere_s, pencere_baslangic_s)` |
+| `kararlar` | `trafik.kararlar` | karar servisinin her pencere kararı | `(kosu_id, kavsak, pencere_baslangic_s)` |
+| `kosular` | `trafik.kosular` | koşu başladı / bitti olayları | `(kosu_id, olay)` |
+| `hatalar` | hepsi | çözülemeyen mesajlar (ham hâliyle, atılmaz) | `(kaynak, eklenme)` |
+
+```bash
+python betikler/clickhouse_ozet.py                     # satır sayıları, son 5 koşu, gecikmeler, hatalar
+python betikler/clickhouse_ozet.py --sorgu "SELECT kavsak, avg(kuyruk_m) FROM olcumler GROUP BY kavsak"
+```
+
+- Her tabloda zaman damgaları vardır: ölçümün SUMO'da yazıldığı an (`duvar_zamani` / `son_kayit_zamani`), Spark
+  göstergesi (`gosterge_zamani`), karar (`karar_zamani`) ve ClickHouse'a yazılma (`eklenme`). Uçtan uca gecikme ve
+  işlenen kayıt/saniye bu sütunlardan sorgulanır (PDF §7–8).
+- `gostergeler`, `kararlar`, `kosular` ReplacingMergeTree'dir: Spark / Kafka en az bir kez yazdığı için aynı satır iki
+  kez gelirse birleştirmede tek kalır (kesin sonuç için sorguda `FINAL`).
+- Okuma kaldığı yerden devam eder (her tablonun kendi Kafka tüketici grubu): ClickHouse kapalıyken yapılan koşular, o
+  sırada Kafka'da duruyorsa açıldığında içe aktarılır (Kafka mesajları 7 gün saklar).
+- Ölçüm S2 adaptif, tohum 42: 19 800 ölçüm, 1 719 gösterge, 132 kararın hepsi yazıldı, hatalı mesaj 0; ölçümün
+  SUMO'da yazılmasından ClickHouse tablosuna ort. 0.69 s (p95 1.36 s).
+- Şema değişirse veri klasörü silinip yeniden kurulmalıdır (init betiği yalnızca boş veriyle çalışır):
+  `docker compose rm -sf clickhouse`, `docker volume rm akilli-trafik-yonetimi-yazlab2_clickhouse-veri`, `docker compose up -d`.
+
 ## Adaptif kontrol nasıl çalışır?
 
 Kural `betikler/esik_karari.py`, ayarlar `ayarlar/adaptif_ayarlar.py` (PDF §5). Karar servisinde ve yerel kontrolde aynıdır:
@@ -384,6 +417,7 @@ TrafficProject/
 ├── docker-compose.yml              servisler: Kafka, Spark (spark-gostergeler), karar servisi (karar-servisi)
 ├── docker/spark/Dockerfile         Spark imajı (apache/spark 3.5.6 + Kafka bağlayıcısı + pandas/pyarrow)
 ├── docker/karar/Dockerfile         karar servisi imajı (python 3.12-slim + confluent-kafka)
+├── docker/clickhouse/init/         ClickHouse şeması: Kafka'dan okuyan tablolar (01_tablolar.sh)
 ├── ayarlar/                        TÜM ayarlar (Python): genel, araç, senaryo, sinyal, adaptif, harita, canlı veri, Kafka, Spark, karar
 ├── yapilandirma/ayarlar.yaml       ARTIK KULLANILMIYOR (geçiş denetimi için saklandı)
 ├── haritalar/secilen_bolge/        OSM ham verisi, kırpılmış OSM, tam ağ (adapazari_uc_kavsak.net.xml),
@@ -448,6 +482,7 @@ python betikler/ekran_goruntusu_al.py                         # sumo-gui ekran g
 | `adaptif_kontrol.py` | Adaptif kontrolün SUMO tarafı (TraCI): karar servisinden kararı alır ya da yerel karar verir; döngü başında uygulama, güvenlik denetimi, gecikme kaydı |
 | `esik_karari.py` | Eşik kuralı (saf Python): düzey, ardışık pencere, hysteresis, minimum kontrol aralığı, A/B/C seçimi |
 | `karar_servisi.py` | Karar servisi (Docker): `trafik.gostergeler` → eşik kuralı → `trafik.kararlar` |
+| `clickhouse_ozet.py` | ClickHouse izleme/test aracı: satır sayıları, koşular, gecikmeler, hatalar, serbest sorgu |
 | `canli_veri.py` | Sabit ve adaptif için ortak TraCI döngüsü; 22 E2 detektöründen canlı ölçüm → JSONL (+ Kafka) |
 | `kafka_yayinci.py` | Canlı kayıtları Kafka'ya gönderen üretici (topic oluşturma, hata yönetimi, teslim sayıları) |
 | `kafka_tuket.py` | Kafka topic'lerini okuyan izleme/test aracı (`--ozet`, `--topic kosular`, `--sayi N`) |

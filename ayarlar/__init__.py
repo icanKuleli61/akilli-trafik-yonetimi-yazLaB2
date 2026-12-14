@@ -11,10 +11,11 @@ Hangi ayar nerede?
   kafka_ayarlari.py   Kafka bağlantısı, topic adları, üretici ayarları
   spark_ayarlari.py   Spark Structured Streaming: pencereler, tolerans, başlangıç
   karar_ayarlari.py   karar servisi: karar kaynağı (servis / yerel), senkron bekleme, Kafka tüketici
+  clickhouse_ayarlari.py  ClickHouse bağlantısı (sorgu için; ClickHouse Kafka'yı kendisi okur)
 """
 import copy
 
-from . import (adaptif_ayarlar, arac_ayarlari, canli_veri_ayarlari, genel_ayarlar, harita_ayarlari, kafka_ayarlari,
+from . import (adaptif_ayarlar, arac_ayarlari, canli_veri_ayarlari, clickhouse_ayarlari, genel_ayarlar, harita_ayarlari, kafka_ayarlari,
                karar_ayarlari, senaryolar, sinyal_ayarlari, spark_ayarlari)
 
 # Araç talebini (rota dosyalarını) etkileyen ayar dosyaları: bunlar değişince rotalar yeniden üretilir
@@ -67,5 +68,6 @@ def sozluk():
         "kafka_sema_surumu": kafka_ayarlari.MESAJ_SEMA_SURUMU,
         "spark": spark_ayarlari.SPARK,
         "karar": karar_ayarlari.KARAR,
+        "clickhouse": clickhouse_ayarlari.CLICKHOUSE,
     }
     return copy.deepcopy(ay)

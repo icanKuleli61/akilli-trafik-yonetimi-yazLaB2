@@ -4,14 +4,18 @@
 #   docker compose ps                           durum (kafka "healthy" olmalı)
 #   docker compose logs -f spark-gostergeler    Spark'ın ürettiği kavşak göstergeleri (terminal çıktısı)
 #   docker compose logs -f karar-servisi        karar servisinin plan değişiklikleri
-#   docker compose down                         durdur (mesajlar ve Spark checkpoint'i de silinir: down -v)
+#   python betikler/clickhouse_ozet.py          ClickHouse'a yazılan kayıtların özeti
+#   docker compose down                         durdur (down -v: Kafka mesajları, Spark checkpoint'i ve ClickHouse
+#                                               verileri de silinir)
 #
 # SUMO + TraCI istemcisi bilgisayarda çalışır (python betikler/ana.py) ve Kafka'ya localhost:9092 üzerinden bağlanır.
 # Container'lar Kafka'ya kafka:29092 adresinden bağlanır. Topic adları ayarlar/kafka_ayarlari.py içindedir.
 # Akış (kapalı çevrim):
 #   SUMO -> trafik.olcumler -> spark-gostergeler (10 / 60 / 100 s pencereler) -> trafik.gostergeler
 #        -> karar-servisi (eşik kuralı, 100 s pencere) -> trafik.kararlar -> SUMO (TraCI setProgram)
-# Sonraki aşamalar (ClickHouse, Grafana) bu dosyaya eklenecek.
+# Saklama: clickhouse, dört topic'i (olcumler, gostergeler, kararlar, kosular) doğrudan Kafka'dan okur ve
+#          trafik veritabanındaki tablolara yazar (docker/clickhouse/init/01_tablolar.sh).
+# Sonraki aşama (Grafana) bu dosyaya eklenecek.
 
 services:
   kafka:
@@ -86,5 +90,40 @@ services:
     command: ["python", "/proje/betikler/karar_servisi.py"]
     restart: unless-stopped
 
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8
+    container_name: trafik-clickhouse
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      # Veritabanı ve kullanıcı (ayarlar/clickhouse_ayarlari.py ile aynı; ortam değişkeniyle değiştirilebilir)
+      CLICKHOUSE_DB: ${CLICKHOUSE_VERITABANI:-trafik}
+      CLICKHOUSE_USER: ${CLICKHOUSE_KULLANICI:-trafik}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_SIFRE:-trafik}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+      # Şema betiği (docker/clickhouse/init/01_tablolar.sh) için: Kafka ve topic adları (ayarlar/kafka_ayarlari.py)
+      KAFKA_SUNUCU: kafka:29092
+      TOPIC_OLCUMLER: trafik.olcumler
+      TOPIC_GOSTERGELER: trafik.gostergeler
+      TOPIC_KARARLAR: trafik.kararlar
+      TOPIC_KOSULAR: trafik.kosular
+      KAFKA_FLUSH_MS: 1000                          # Kafka'dan okunan mesajlar en geç 1 s'de tabloya yazılır
+    volumes:
+      - ./docker/clickhouse/init:/docker-entrypoint-initdb.d:ro   # ilk başlangıçta tabloları kurar
+      - clickhouse-veri:/var/lib/clickhouse
+    ports:
+      - "8123:8123"                                 # HTTP arayüzü (sorgu: betikler/clickhouse_ozet.py, Grafana)
+    ulimits:
+      nofile: {soft: 262144, hard: 262144}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8123/ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
 volumes:
   spark-veri:
+  clickhouse-veri:

@@ -57,7 +57,8 @@ def yaz(mesaj):
 
 
 def topicleri_hazirla():
-    """Girdi ve çıktı topic'leri yoksa oluşturur (Kafka'da otomatik oluşturma kapalı)."""
+    """Projenin bütün topic'lerini (kafka_ayarlari.TOPICLER) yoksa oluşturur (Kafka'da otomatik oluşturma kapalı).
+    Hepsi oluşturulur ki ClickHouse gibi tüketiciler ilk koşudan önce de bütün topic'leri bulsun."""
     from confluent_kafka.admin import AdminClient, NewTopic
     admin = AdminClient({"bootstrap.servers": SUNUCU})
     for _ in range(30):
@@ -70,7 +71,7 @@ def topicleri_hazirla():
     else:
         raise SystemExit(f"Kafka'ya ulaşılamadı: {SUNUCU}")
     eksik = [NewTopic(t["ad"], num_partitions=t["bolum"], replication_factor=1)
-             for t in (AY["kafka_topicler"]["gostergeler"], AY["kafka_topicler"]["kararlar"]) if t["ad"] not in mevcut]
+             for t in AY["kafka_topicler"].values() if t["ad"] not in mevcut]
     for ad, gelecek in (admin.create_topics(eksik).items() if eksik else []):
         try:
             gelecek.result(timeout=15)
