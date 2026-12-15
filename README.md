@@ -24,6 +24,8 @@ Canlı pano: http://localhost:3000 (giriş gerekmez; koşu sürerken 5 s'de bir 
 
 Sonuç tablosu: [`sonuclar/kontrol_karsilastirma.md`](sonuclar/kontrol_karsilastirma.md) (sabit ↔ adaptif, yüzde değişim).
 
+Sistem performansı (gecikme, kayıt/s, süreklilik, yük testi): [`sonuclar/performans_raporu.md`](sonuclar/performans_raporu.md).
+
 ## Ayarlar: neyi nereden değiştiririm?
 
 Bütün ayarlar `ayarlar/` klasöründedir. Bir değeri değiştirip `python betikler/ana.py ...` çalıştırmak yeterlidir:
@@ -50,6 +52,7 @@ izin verilmeyen yeşil süresi varsa çalıştırma durur ve nedenini yazar). A�
 | Spark pencereleri, tolerans, zaman aşımı | `ayarlar/spark_ayarlari.py` | `"pencereler_s": [10, 60, 100]`, `"gecikme_toleransi_s": 10` |
 | Kararı kim verir (servis / yerel), senkron bekleme, zaman aşımı | `ayarlar/karar_ayarlari.py` | `"kaynak": "servis"`, `"senkron": True`, `"bekleme_zaman_asimi_s": 20` |
 | ClickHouse bağlantısı (sorgu için) | `ayarlar/clickhouse_ayarlari.py` | `"url": "http://localhost:8123"`, kullanıcı / şifre `trafik` |
+| Performans ölçümü, yük testi kademeleri | `ayarlar/performans_ayarlari.py` | `"yuk_hizlari": [1000, 5000, 20000, 0]`, `"yetisme_siniri_s": 5.0` |
 | Grafana panosu | `betikler/grafana_pano_uret.py` (eşik / pencere / kavşaklar `ayarlar/`'dan okunur) | `python betikler/grafana_pano_uret.py` → `docker/grafana/panolar/trafik_canli.json` |
 | Harita / kavşak tanımı | `ayarlar/harita_ayarlari.py` | Değiştirmeyin: ağın yeniden üretilmesi gerekir (`kurulum.py`) |
 
@@ -332,6 +335,41 @@ sağ üstten giriş `admin` / `trafik`. İlk başlangıçta ClickHouse eklentisi
 - Denendi (S2 adaptif, tohum 42): koşu boyunca bütün paneller dolu, plan değişiklikleri karar servisiyle aynı (16),
   "son kayıttan beri" 0–2 s (veri akışı kesintisiz).
 
+## Sistem performansı: gecikme, kayıt/saniye, süreklilik
+
+PDF §8'in sistem metrikleri `betikler/performans.py` ile ölçülür (Docker servisleri açık olmalı). Sonuçlar
+[`sonuclar/performans_raporu.md`](sonuclar/performans_raporu.md) dosyasına tablo ve grafik olarak yazılır.
+
+```bash
+python betikler/performans.py kosu            # en son tamamlanan koşu (ClickHouse'taki zaman damgalarından)
+python betikler/performans.py kosu --son 6    # en son 6 koşu
+python betikler/performans.py yuk             # yük testi, ~10 dk (önce S2 adaptif t42 koşusu yapılmış olmalı)
+python betikler/performans.py rapor           # yalnızca raporu ve grafikleri yeniden üret
+python betikler/performans.py temizle         # yük testi kayıtlarını ClickHouse'tan sil (gerçek koşular kalır)
+```
+
+- **Koşu ölçümü:** her gerçek koşu için ölçüm → karar gecikmesi ve parçaları (SUMO → Spark → karar servisi →
+  SUMO), SUMO → ClickHouse gecikmesi, işlenen kayıt/s, beklenen/gelen kayıt, gösterge ve karar sayısı, eksik
+  simülasyon adımı ve iki ölçüm adımı arasındaki en uzun boşluk (veri akışının sürekliliği).
+- **Yük testi:** gerçek bir koşunun ölçümleri kopyalanıp ayrı koşu kimlikleriyle 500, 1 000, 2 000, 4 000 kayıt/s ve
+  sınırsız hızda Kafka'ya gönderilir. Her kademede kayıp, Spark ve ClickHouse gecikmesi ve uçtan uca işlenen
+  kayıt/s ölçülür. Bu kayıtların kontrol alanı `yuk_testi` olduğu için karar servisi bunlara karar vermez ve
+  Grafana'nın "son koşu" seçimi değişmez.
+
+Ölçülen değerler (S2 adaptif tohum 42, 3 koşu ve S1 sabit tohum 42; yük testi aynı bilgisayarda, Docker Desktop):
+
+| Metrik | Sonuç |
+|---|---|
+| Ölçüm → karar gecikmesi | ort. 2,44 s, p95 ≤ 3,0 s (çoğu Spark penceresinin kapanmasını beklerken; karar servisi ~0,2–0,3 s, karar → SUMO ~0,001 s) |
+| SUMO → ClickHouse | ort. 0,7 s, p95 1,4 s |
+| Süreklilik | 19 800 / 19 800 kayıt, 1 719 / 1 719 gösterge, 132 / 132 karar; eksik adım 0, kayıp 0 |
+| Sabit zamanlı koşu (S1) | karar beklemediği için ~1 500 kayıt/s üretir; SUMO → Spark ort. 5,1 s (Spark'ın sınırına yakın, yük testiyle tutarlı); kayıp 0 |
+| Yük testi: Spark | 1 000 kayıt/s'ye kadar gecikme p95 ≤ 5 s ile yetişiyor (karar servisli bir adaptif koşunun ~7 katı); üst sınır ~2 000 kayıt/s |
+| Yük testi: Kafka / ClickHouse | ~250 000 kayıt/s kayıpsız (ClickHouse gecikmesi p95 2,5 s) |
+
+Darboğaz Spark'tır: pencere hesabı her koşu-kavşak için Python'da (pandas) yapılır. Yük testi SUMO koşusu yokken
+çalıştırılmalıdır (betik her kademeden önce Spark'ın boşalmasını bekler).
+
 ## Adaptif kontrol nasıl çalışır?
 
 Kural `betikler/esik_karari.py`, ayarlar `ayarlar/adaptif_ayarlar.py` (PDF §5). Karar servisinde ve yerel kontrolde aynıdır:
@@ -516,6 +554,7 @@ python betikler/ekran_goruntusu_al.py                         # sumo-gui ekran g
 | `esik_karari.py` | Eşik kuralı (saf Python): düzey, ardışık pencere, hysteresis, minimum kontrol aralığı, A/B/C seçimi |
 | `karar_servisi.py` | Karar servisi (Docker): `trafik.gostergeler` → eşik kuralı → `trafik.kararlar` |
 | `clickhouse_ozet.py` | ClickHouse izleme/test aracı: satır sayıları, koşular, gecikmeler, hatalar, serbest sorgu |
+| `performans.py` | Sistem performansı: koşu gecikme / kayıt/s / süreklilik ölçümü, yük testi, rapor ve grafikler |
 | `grafana_pano_uret.py` | Grafana panosunu (`docker/grafana/panolar/trafik_canli.json`) ayarlardan üretir |
 | `canli_veri.py` | Sabit ve adaptif için ortak TraCI döngüsü; 22 E2 detektöründen canlı ölçüm → JSONL (+ Kafka) |
 | `kafka_yayinci.py` | Canlı kayıtları Kafka'ya gönderen üretici (topic oluşturma, hata yönetimi, teslim sayıları) |

@@ -85,7 +85,8 @@ def main():
         UNION ALL SELECT 'hatalar', count(), 0 FROM hatalar""")
 
     kosular = (f"SELECT '{a.kosu_id}' AS kosu_id" if a.kosu_id else
-               f"SELECT kosu_id FROM olcumler GROUP BY kosu_id ORDER BY max(duvar_zamani) DESC LIMIT {a.son}")
+               f"SELECT kosu_id FROM olcumler WHERE kontrol != 'yuk_testi' GROUP BY kosu_id "
+               f"ORDER BY max(duvar_zamani) DESC LIMIT {a.son}")   # yük testi (performans.py yuk) hariç
     bolum(f"Koşular ({'seçilen' if a.kosu_id else f'en son {a.son}'}): ölçüm, gösterge, karar sayıları", f"""
         WITH secilen AS ({kosular}),
         o AS (SELECT kosu_id, any(senaryo) AS sen, any(kontrol) AS kontrol, any(tohum) AS tohum, count() AS olcum,
