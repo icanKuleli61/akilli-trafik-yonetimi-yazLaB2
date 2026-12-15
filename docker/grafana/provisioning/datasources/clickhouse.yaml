@@ -1,0 +1,19 @@
+# Grafana veri kaynağı: ClickHouse (eklenti: grafana-clickhouse-datasource). Grafana başlarken otomatik kurulur.
+# Kullanıcı / şifre docker-compose.yml'deki CLICKHOUSE_KULLANICI / CLICKHOUSE_SIFRE ile aynıdır (ortam değişkeni).
+apiVersion: 1
+
+datasources:
+  - name: ClickHouse
+    uid: clickhouse
+    type: grafana-clickhouse-datasource
+    isDefault: true
+    editable: false
+    jsonData:
+      host: clickhouse
+      port: 8123
+      protocol: http
+      secure: false
+      username: $CLICKHOUSE_KULLANICI
+      defaultDatabase: $CLICKHOUSE_VERITABANI
+    secureJsonData:
+      password: $CLICKHOUSE_SIFRE

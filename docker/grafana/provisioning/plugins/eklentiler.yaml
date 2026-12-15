@@ -1,0 +1,3 @@
+# Bu projede eklenti ayarı yok (ClickHouse eklentisi docker-compose.yml: GF_PLUGINS_PREINSTALL_SYNC).
+# Klasör boş kalırsa Grafana başlarken hata yazdığı için dosya duruyor.
+apiVersion: 1

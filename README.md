@@ -5,19 +5,22 @@ sabit zamanlı ve **eşik tabanlı adaptif** trafik ışığı kontrolü, üç a
 içeren SUMO ortamı. Bütün ayarlar `ayarlar/` klasöründeki **Python dosyalarındadır**.
 
 > Adaptif kontrol kapalı çevrimdir: SUMO → Kafka → Spark (pencere göstergeleri) → **karar servisi** (eşik kuralı) →
-> Kafka → SUMO (TraCI). Bütün ölçüm, gösterge ve kararlar **ClickHouse**'ta saklanır. Kafka, Spark, karar servisi ve
-> ClickHouse Docker Compose ile çalışır. Grafana **henüz eklenmedi**; MADQN / QMIX / MAPPO kapsam dışıdır
+> Kafka → SUMO (TraCI). Bütün ölçüm, gösterge ve kararlar **ClickHouse**'ta saklanır ve **Grafana** panosunda canlı
+> izlenir (http://localhost:3000). Kafka, Spark, karar servisi, ClickHouse ve Grafana Docker Compose ile çalışır.
+> MADQN / QMIX / MAPPO kapsam dışıdır
 > (PDF §2: makine öğrenmesi kullanılmayacak).
 
 ## En hızlı yol
 
 ```bash
-docker compose up -d --build                             # Kafka + Spark + karar servisi + ClickHouse
+docker compose up -d --build                             # Kafka + Spark + karar servisi + ClickHouse + Grafana
 python betikler/ana.py --senaryo S1 --kontrol sabit      # S1, sabit zamanlı, tohum 42
 python betikler/ana.py --senaryo S2 --kontrol adaptif    # S2, adaptif kontrol (kararlar karar servisinden, ~2.5 dk)
 python betikler/ana.py --deney                           # bütün deney: S1-S3 x sabit/adaptif x 3 tohum (~25 dk)
 python betikler/ana.py --senaryo S2 --kontrol adaptif --karar yerel   # Docker'sız: karar SUMO ile aynı süreçte
 ```
+
+Canlı pano: http://localhost:3000 (giriş gerekmez; koşu sürerken 5 s'de bir yenilenir).
 
 Sonuç tablosu: [`sonuclar/kontrol_karsilastirma.md`](sonuclar/kontrol_karsilastirma.md) (sabit ↔ adaptif, yüzde değişim).
 
@@ -47,6 +50,7 @@ izin verilmeyen yeşil süresi varsa çalıştırma durur ve nedenini yazar). A�
 | Spark pencereleri, tolerans, zaman aşımı | `ayarlar/spark_ayarlari.py` | `"pencereler_s": [10, 60, 100]`, `"gecikme_toleransi_s": 10` |
 | Kararı kim verir (servis / yerel), senkron bekleme, zaman aşımı | `ayarlar/karar_ayarlari.py` | `"kaynak": "servis"`, `"senkron": True`, `"bekleme_zaman_asimi_s": 20` |
 | ClickHouse bağlantısı (sorgu için) | `ayarlar/clickhouse_ayarlari.py` | `"url": "http://localhost:8123"`, kullanıcı / şifre `trafik` |
+| Grafana panosu | `betikler/grafana_pano_uret.py` (eşik / pencere / kavşaklar `ayarlar/`'dan okunur) | `python betikler/grafana_pano_uret.py` → `docker/grafana/panolar/trafik_canli.json` |
 | Harita / kavşak tanımı | `ayarlar/harita_ayarlari.py` | Değiştirmeyin: ağın yeniden üretilmesi gerekir (`kurulum.py`) |
 
 Notlar:
@@ -300,6 +304,34 @@ python betikler/clickhouse_ozet.py --sorgu "SELECT kavsak, avg(kuyruk_m) FROM ol
 - Şema değişirse veri klasörü silinip yeniden kurulmalıdır (init betiği yalnızca boş veriyle çalışır):
   `docker compose rm -sf clickhouse`, `docker volume rm akilli-trafik-yonetimi-yazlab2_clickhouse-veri`, `docker compose up -d`.
 
+## Canlı izleme: Grafana
+
+Grafana (Docker'da, servis `grafana`) ClickHouse tablolarını okur. Pano ve veri kaynağı Grafana başlarken dosyalardan
+kurulur; elle ayar gerekmez. Adres **http://localhost:3000**: izlemek için giriş gerekmez, panoyu düzenlemek için
+sağ üstten giriş `admin` / `trafik`. İlk başlangıçta ClickHouse eklentisi indirilir (internet gerekir, ~10 s).
+
+| Panel | Ne gösterir | Kaynak tablo |
+|---|---|---|
+| Koşu | senaryo, kontrol, tohum, simülasyon saniyesi | `olcumler` |
+| Yoğunluk düzeyi | K1–K3 için son karar penceresinin düzeyi: DÜŞÜK / ORTA / YÜKSEK (renkli) | `kararlar` |
+| Aktif sinyal planı | K1–K3'te SUMO'da çalışan plan: A / B / C (sabit zamanlı koşuda "Sabit") | `olcumler` |
+| Karar zinciri | karar sayısı, plan değişikliği, ölçüm → karar gecikmesi (ort. ve p95) | `kararlar` |
+| Kavşakların anlık durumu | son 10 s penceresi: kuyruk, maks. kuyruk, bekleme, hız | `gostergeler` |
+| Veri akışı | ölçüm kaydı, işlenen kayıt/s, SUMO → ClickHouse gecikmesi, son kayıttan beri geçen süre, hatalı mesaj | `olcumler`, `hatalar` |
+| Kuyruk, bekleme, hız | K1–K3 zaman serisi (Spark, seçilen pencere: 10 / 60 / 100 s) | `gostergeler` |
+| Aktif sinyal planı (zaman çizelgesi) | kontrol değişikliklerinin zaman içindeki seyri | `olcumler` |
+| Plan değişiklikleri | karar servisinin plan değiştirdiği pencereler (en yeni üstte) | `kararlar` |
+| Karar zinciri gecikmesi | her pencerede SUMO → Spark, Spark → karar, uçtan uca | `kararlar` |
+
+- **Koşu seçimi:** üstteki "Koşu" kutusunda `son` seçiliyse pano en son başlayan koşuyu gösterir ve yeni koşu
+  başlayınca kendiliğinden ona geçer. Eski koşular listeden seçilebilir.
+- Grafiklerin x ekseni **simülasyon zamanıdır** (0–4500 s); bu yüzden Grafana'nın sağ üstteki saat aralığı seçicisi
+  panoyu etkilemez. Koşu sürerken grafikler sağa doğru uzar.
+- Pano JSON'u `betikler/grafana_pano_uret.py` ile üretilir; eşik, pencere ya da kavşak ayarı değişirse betiği yeniden
+  çalıştırın, Grafana dosyayı 30 s içinde yeniden yükler. Arayüzde yapılan değişiklikler kalıcı değildir.
+- Denendi (S2 adaptif, tohum 42): koşu boyunca bütün paneller dolu, plan değişiklikleri karar servisiyle aynı (16),
+  "son kayıttan beri" 0–2 s (veri akışı kesintisiz).
+
 ## Adaptif kontrol nasıl çalışır?
 
 Kural `betikler/esik_karari.py`, ayarlar `ayarlar/adaptif_ayarlar.py` (PDF §5). Karar servisinde ve yerel kontrolde aynıdır:
@@ -414,10 +446,11 @@ Bu depo, mimarideki **"Gerçek Yol Ağı ve Senaryo"** ile **"SUMO / TraCI"** ku
 TrafficProject/
 ├── S1_GUI_ac.bat, S2_GUI_ac.bat, S3_GUI_ac.bat    sumo-gui başlatıcıları (üç kavşak görünümü)
 ├── GUI_gorunum_secerek_ac.bat      senaryo + görünüm (üç kavşak / K1 / K2 / K3 yakın) seçmeli başlatıcı
-├── docker-compose.yml              servisler: Kafka, Spark (spark-gostergeler), karar servisi (karar-servisi)
+├── docker-compose.yml              servisler: Kafka, Spark, karar servisi, ClickHouse, Grafana
 ├── docker/spark/Dockerfile         Spark imajı (apache/spark 3.5.6 + Kafka bağlayıcısı + pandas/pyarrow)
 ├── docker/karar/Dockerfile         karar servisi imajı (python 3.12-slim + confluent-kafka)
 ├── docker/clickhouse/init/         ClickHouse şeması: Kafka'dan okuyan tablolar (01_tablolar.sh)
+├── docker/grafana/                 Grafana: veri kaynağı ve pano tanımı (provisioning/), pano JSON'u (panolar/)
 ├── ayarlar/                        TÜM ayarlar (Python): genel, araç, senaryo, sinyal, adaptif, harita, canlı veri, Kafka, Spark, karar
 ├── yapilandirma/ayarlar.yaml       ARTIK KULLANILMIYOR (geçiş denetimi için saklandı)
 ├── haritalar/secilen_bolge/        OSM ham verisi, kırpılmış OSM, tam ağ (adapazari_uc_kavsak.net.xml),
@@ -444,7 +477,7 @@ bütün yollar proje köküne göredir, internet bağlantısı gerekmez.
 1. [SUMO 1.28](https://sumo.dlr.de/docs/Downloads.php) kurun ve `SUMO_HOME` ortam değişkenini tanımlayın
    (Windows kurucusu bunu kendisi yapar). `sumo-gui` komutunun PATH'te olduğunu `sumo-gui --version` ile kontrol edin.
 2. Python 3.10+ ile: `pip install -r requirements.txt`
-   Kafka ve Spark için ayrıca [Docker Desktop](https://www.docker.com/products/docker-desktop/) ve `docker compose up -d --build`
+   Kafka, Spark, ClickHouse ve Grafana için ayrıca [Docker Desktop](https://www.docker.com/products/docker-desktop/) ve `docker compose up -d --build`
    (Kafka çalışmıyorsa sabit koşular yine çalışır, yalnızca uyarı yazar; adaptif koşular karar servisi için
    Kafka ister, Docker'sız denemek için `--karar yerel`).
 3. Simülasyonu açın: Windows'ta `S1_GUI_ac.bat`, `S2_GUI_ac.bat`, `S3_GUI_ac.bat`; Linux/macOS'ta
@@ -483,6 +516,7 @@ python betikler/ekran_goruntusu_al.py                         # sumo-gui ekran g
 | `esik_karari.py` | Eşik kuralı (saf Python): düzey, ardışık pencere, hysteresis, minimum kontrol aralığı, A/B/C seçimi |
 | `karar_servisi.py` | Karar servisi (Docker): `trafik.gostergeler` → eşik kuralı → `trafik.kararlar` |
 | `clickhouse_ozet.py` | ClickHouse izleme/test aracı: satır sayıları, koşular, gecikmeler, hatalar, serbest sorgu |
+| `grafana_pano_uret.py` | Grafana panosunu (`docker/grafana/panolar/trafik_canli.json`) ayarlardan üretir |
 | `canli_veri.py` | Sabit ve adaptif için ortak TraCI döngüsü; 22 E2 detektöründen canlı ölçüm → JSONL (+ Kafka) |
 | `kafka_yayinci.py` | Canlı kayıtları Kafka'ya gönderen üretici (topic oluşturma, hata yönetimi, teslim sayıları) |
 | `kafka_tuket.py` | Kafka topic'lerini okuyan izleme/test aracı (`--ozet`, `--topic kosular`, `--sayi N`) |

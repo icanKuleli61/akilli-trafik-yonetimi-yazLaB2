@@ -1,0 +1,11 @@
+# Grafana panoları: docker/grafana/panolar/*.json dosyaları Grafana başlarken otomatik yüklenir.
+apiVersion: 1
+
+providers:
+  - name: trafik
+    folder: Trafik
+    type: file
+    allowUiUpdates: true          # arayüzde değiştirilebilir (kalıcı değişiklik için JSON dosyası güncellenmeli)
+    updateIntervalSeconds: 30     # JSON dosyası değişirse 30 s içinde yeniden yüklenir
+    options:
+      path: /var/lib/grafana/panolar

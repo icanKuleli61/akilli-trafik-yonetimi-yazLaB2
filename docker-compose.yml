@@ -1,11 +1,12 @@
 # Akıllı Trafik Yönetim Sistemi - servisler
 #
-#   docker compose up -d --build                Kafka + Spark + karar servisini başlat (ilk sefer imajlar derlenir)
+#   docker compose up -d --build                bütün servisleri başlat (ilk sefer imajlar derlenir)
 #   docker compose ps                           durum (kafka "healthy" olmalı)
 #   docker compose logs -f spark-gostergeler    Spark'ın ürettiği kavşak göstergeleri (terminal çıktısı)
 #   docker compose logs -f karar-servisi        karar servisinin plan değişiklikleri
 #   python betikler/clickhouse_ozet.py          ClickHouse'a yazılan kayıtların özeti
-#   docker compose down                         durdur (down -v: Kafka mesajları, Spark checkpoint'i ve ClickHouse
+#   http://localhost:3000                       Grafana canlı panosu (giriş gerekmez; düzenleme: admin / trafik)
+#   docker compose down                         durdur (down -v: Kafka mesajları, Spark checkpoint'i, ClickHouse ve Grafana
 #                                               verileri de silinir)
 #
 # SUMO + TraCI istemcisi bilgisayarda çalışır (python betikler/ana.py) ve Kafka'ya localhost:9092 üzerinden bağlanır.
@@ -15,7 +16,7 @@
 #        -> karar-servisi (eşik kuralı, 100 s pencere) -> trafik.kararlar -> SUMO (TraCI setProgram)
 # Saklama: clickhouse, dört topic'i (olcumler, gostergeler, kararlar, kosular) doğrudan Kafka'dan okur ve
 #          trafik veritabanındaki tablolara yazar (docker/clickhouse/init/01_tablolar.sh).
-# Sonraki aşama (Grafana) bu dosyaya eklenecek.
+# İzleme: grafana, ClickHouse tablolarını okur; pano docker/grafana/panolar/trafik_canli.json (grafana_pano_uret.py üretir).
 
 services:
   kafka:
@@ -124,6 +125,35 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  grafana:
+    image: grafana/grafana:12.3.0
+    container_name: trafik-grafana
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    environment:
+      GF_PLUGINS_PREINSTALL_SYNC: grafana-clickhouse-datasource   # ClickHouse eklentisi (ilk başlangıçta indirilir)
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_SIFRE:-trafik}         # düzenlemek için giriş: admin / trafik
+      GF_AUTH_ANONYMOUS_ENABLED: "true"                            # giriş yapmadan panoyu izleme
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/panolar/trafik_canli.json
+      GF_USERS_DEFAULT_LANGUAGE: tr-TR
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      # Veri kaynağı (docker/grafana/provisioning/datasources/clickhouse.yaml) bunları kullanır
+      CLICKHOUSE_VERITABANI: ${CLICKHOUSE_VERITABANI:-trafik}
+      CLICKHOUSE_KULLANICI: ${CLICKHOUSE_KULLANICI:-trafik}
+      CLICKHOUSE_SIFRE: ${CLICKHOUSE_SIFRE:-trafik}
+    volumes:
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/grafana/panolar:/var/lib/grafana/panolar:ro       # pano JSON'ları (grafana_pano_uret.py üretir)
+      - grafana-veri:/var/lib/grafana
+    ports:
+      - "3000:3000"                                 # http://localhost:3000
+    restart: unless-stopped
+
 volumes:
   spark-veri:
   clickhouse-veri:
+  grafana-veri:

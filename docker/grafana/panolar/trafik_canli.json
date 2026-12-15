@@ -1,0 +1,1553 @@
+{
+ "uid": "trafik-canli",
+ "title": "Adaptif Trafik Sinyal Kontrolü — Canlı İzleme",
+ "description": "SUMO → Kafka → Spark → karar servisi → ClickHouse. betikler/grafana_pano_uret.py ile üretilir.",
+ "tags": [
+  "trafik",
+  "sumo",
+  "kafka",
+  "spark",
+  "clickhouse"
+ ],
+ "editable": true,
+ "graphTooltip": 1,
+ "refresh": "5s",
+ "schemaVersion": 41,
+ "version": 1,
+ "time": {
+  "from": "now-15m",
+  "to": "now"
+ },
+ "timepicker": {
+  "refresh_intervals": [
+   "2s",
+   "5s",
+   "10s",
+   "30s"
+  ]
+ },
+ "timezone": "browser",
+ "templating": {
+  "list": [
+   {
+    "name": "kosu",
+    "label": "Koşu",
+    "type": "query",
+    "datasource": {
+     "type": "grafana-clickhouse-datasource",
+     "uid": "clickhouse"
+    },
+    "refresh": 2,
+    "sort": 0,
+    "query": {
+     "editorType": "sql",
+     "rawSql": "SELECT k FROM (SELECT 'son' AS k, toDateTime64('2100-01-01 00:00:00', 3) AS z UNION ALL SELECT kosu_id, max(zaman) FROM kosular GROUP BY kosu_id) ORDER BY z DESC LIMIT 101",
+     "format": 1,
+     "queryType": "table"
+    },
+    "definition": "SELECT k FROM (SELECT 'son' AS k, toDateTime64('2100-01-01 00:00:00', 3) AS z UNION ALL SELECT kosu_id, max(zaman) FROM kosular GROUP BY kosu_id) ORDER BY z DESC LIMIT 101",
+    "hide": 0,
+    "includeAll": false,
+    "multi": false,
+    "current": {
+     "text": "son",
+     "value": "son"
+    }
+   },
+   {
+    "name": "kid",
+    "label": "Seçili koşu",
+    "type": "query",
+    "datasource": {
+     "type": "grafana-clickhouse-datasource",
+     "uid": "clickhouse"
+    },
+    "refresh": 2,
+    "sort": 0,
+    "query": {
+     "editorType": "sql",
+     "rawSql": "SELECT if('${kosu}' = 'son', (SELECT kosu_id FROM kosular WHERE olay = 'kosu_basladi' ORDER BY zaman DESC LIMIT 1), '${kosu}')",
+     "format": 1,
+     "queryType": "table"
+    },
+    "definition": "SELECT if('${kosu}' = 'son', (SELECT kosu_id FROM kosular WHERE olay = 'kosu_basladi' ORDER BY zaman DESC LIMIT 1), '${kosu}')",
+    "hide": 2,
+    "includeAll": false,
+    "multi": false
+   },
+   {
+    "name": "pencere",
+    "label": "Grafik penceresi (s)",
+    "type": "custom",
+    "query": "10,60,100",
+    "current": {
+     "text": "60",
+     "value": "60"
+    },
+    "options": [
+     {
+      "text": "10",
+      "value": "10",
+      "selected": false
+     },
+     {
+      "text": "60",
+      "value": "60",
+      "selected": true
+     },
+     {
+      "text": "100",
+      "value": "100",
+      "selected": false
+     }
+    ],
+    "hide": 0,
+    "includeAll": false,
+    "multi": false
+   }
+  ]
+ },
+ "annotations": {
+  "list": []
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "stat",
+   "title": "Koşu",
+   "description": "Seçili koşu (üstteki 'Koşu' seçimi; 'son' = en son başlayan koşu). Simülasyon 4500 s sürer.",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 6,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 1,
+     "queryType": "table",
+     "rawSql": "SELECT any(senaryo) AS Senaryo, any(kontrol) AS Kontrol, any(tohum) AS Tohum, max(zaman_s) AS `Sim. zamanı (s)` FROM olcumler WHERE kosu_id = '${kid}'"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "text"
+     },
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "values": false,
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/"
+    },
+    "orientation": "horizontal",
+    "colorMode": "none",
+    "graphMode": "none",
+    "justifyMode": "center",
+    "textMode": "auto",
+    "wideLayout": true,
+    "showPercentChange": false
+   }
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "Yoğunluk düzeyi (son karar)",
+   "description": "Karar servisinin son 100 s penceresindeki düzey (toplam duran araç ortalaması). Eşikler (araç) — K1: orta ≥ 5, yüksek ≥ 7, K2: orta ≥ 17, yüksek ≥ 25, K3: orta ≥ 20, yüksek ≥ 26. Sabit zamanlı koşularda karar verilmez.",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 0,
+    "w": 6,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 1,
+     "queryType": "table",
+     "rawSql": "SELECT argMaxIf(multiIf(duzey = 'dusuk', 1, duzey = 'orta', 2, 3), pencere_baslangic_s, kavsak = 'K1') AS K1, argMaxIf(multiIf(duzey = 'dusuk', 1, duzey = 'orta', 2, 3), pencere_baslangic_s, kavsak = 'K2') AS K2, argMaxIf(multiIf(duzey = 'dusuk', 1, duzey = 'orta', 2, 3), pencere_baslangic_s, kavsak = 'K3') AS K3 FROM kararlar FINAL WHERE kosu_id = '${kid}'"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "0": {
+         "text": "—",
+         "color": "#8e8e8e",
+         "index": 0
+        },
+        "1": {
+         "text": "DÜŞÜK",
+         "color": "green",
+         "index": 1
+        },
+        "2": {
+         "text": "ORTA",
+         "color": "#FADE2A",
+         "index": 2
+        },
+        "3": {
+         "text": "YÜKSEK",
+         "color": "red",
+         "index": 3
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#8e8e8e",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "values": false,
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/"
+    },
+    "orientation": "horizontal",
+    "colorMode": "background",
+    "graphMode": "none",
+    "justifyMode": "center",
+    "textMode": "auto",
+    "wideLayout": true,
+    "showPercentChange": false
+   }
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "Aktif sinyal planı",
+   "description": "SUMO'daki anlık sinyal programı. A = baz plan (sabit zamanlı ile aynı süreler), B = ana cadde (Milli Egemenlik Cd.) ağırlıklı, C = yan kollar ağırlıklı. Sabit = sabit zamanlı koşu.",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 6,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 1,
+     "queryType": "table",
+     "rawSql": "SELECT argMaxIf(p, zaman_s, kavsak = 'K1') AS K1, argMaxIf(p, zaman_s, kavsak = 'K2') AS K2, argMaxIf(p, zaman_s, kavsak = 'K3') AS K3 FROM (SELECT kavsak, zaman_s, multiIf(program = 'adaptif_B', 'B', program = 'adaptif_C', 'C', program IN ('adaptif_A', 'sabit_zamanli') AND kontrol = 'adaptif', 'A', program = 'sabit_zamanli', 'Sabit', program) AS p FROM olcumler WHERE kosu_id = '${kid}')"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "A": {
+         "text": "A",
+         "color": "#5794F2",
+         "index": 0
+        },
+        "B": {
+         "text": "B",
+         "color": "#B877D9",
+         "index": 1
+        },
+        "C": {
+         "text": "C",
+         "color": "#FF9830",
+         "index": 2
+        },
+        "Sabit": {
+         "text": "Sabit",
+         "color": "#8e8e8e",
+         "index": 3
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#8e8e8e",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "values": false,
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/"
+    },
+    "orientation": "horizontal",
+    "colorMode": "background",
+    "graphMode": "none",
+    "justifyMode": "center",
+    "textMode": "auto",
+    "wideLayout": true,
+    "showPercentChange": false
+   }
+  },
+  {
+   "id": 4,
+   "type": "stat",
+   "title": "Karar zinciri",
+   "description": "Karar servisinin bu koşudaki karar sayısı ve plan değişiklikleri. Gecikme: penceredeki en yeni ölçümün SUMO'da yazılmasından kararın verilmesine kadar geçen gerçek süre (s).",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 18,
+    "y": 0,
+    "w": 6,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 1,
+     "queryType": "table",
+     "rawSql": "SELECT countIf(plan_degisimi) AS `Plan değişikliği`, count() AS Karar, round(avg((toUnixTimestamp64Milli(karar_zamani) - toUnixTimestamp64Milli(son_kayit_zamani)) / 1000), 2) AS `Ölçüm → karar ort.`, round(quantile(0.95)((toUnixTimestamp64Milli(karar_zamani) - toUnixTimestamp64Milli(son_kayit_zamani)) / 1000), 2) AS `p95` FROM kararlar FINAL WHERE kosu_id = '${kid}'"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "text"
+     },
+     "decimals": 2
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": ".*(ort|p95).*"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "Plan değişikliği|Karar"
+      },
+      "properties": [
+       {
+        "id": "decimals",
+        "value": 0
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "reduceOptions": {
+     "values": false,
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/"
+    },
+    "orientation": "horizontal",
+    "colorMode": "none",
+    "graphMode": "none",
+    "justifyMode": "center",
+    "textMode": "auto",
+    "wideLayout": true,
+    "showPercentChange": false
+   }
+  },
+  {
+   "id": 5,
+   "type": "table",
+   "title": "Kavşakların anlık durumu (son 10 s pencere, Spark)",
+   "description": "Spark Structured Streaming'in kavşak bazında son pencere göstergeleri (giriş şeritlerindeki 150 m E2 detektörleri). Kuyruk = duran araç sayısı.",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 5,
+    "w": 12,
+    "h": 6
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 1,
+     "queryType": "table",
+     "rawSql": "SELECT kavsak AS `Kavşak`, argMax(ort_kuyruk_arac, pencere_baslangic_s) AS `Kuyruk (araç)`, argMax(maks_kuyruk_m, pencere_baslangic_s) AS `Maks. kuyruk (m)`, argMax(ort_bekleme_s, pencere_baslangic_s) AS `Bekleme (s)`, argMax(ort_hiz_ms * 3.6, pencere_baslangic_s) AS `Hız (km/sa)` FROM gostergeler FINAL WHERE kosu_id = '${kid}' AND pencere_s = 10 GROUP BY kavsak ORDER BY kavsak"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "decimals": 1,
+     "custom": {
+      "align": "center",
+      "minWidth": 50,
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Kuyruk (araç)"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "gradient"
+        }
+       },
+       {
+        "id": "color",
+        "value": {
+         "mode": "continuous-GrYlRd"
+        }
+       },
+       {
+        "id": "min",
+        "value": 0
+       },
+       {
+        "id": "max",
+        "value": 60
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Bekleme (s)"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "gradient"
+        }
+       },
+       {
+        "id": "color",
+        "value": {
+         "mode": "continuous-GrYlRd"
+        }
+       },
+       {
+        "id": "min",
+        "value": 0
+       },
+       {
+        "id": "max",
+        "value": 90
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "md"
+   }
+  },
+  {
+   "id": 6,
+   "type": "stat",
+   "title": "Veri akışı",
+   "description": "SUMO'nun ürettiği ölçüm kayıtları (Kafka → ClickHouse). İşlenen kayıt/s: koşu boyunca saniyede kaydedilen ölçüm. SUMO → ClickHouse: bir ölçümün SUMO'da yazılmasından tabloya girmesine kadar geçen süre. Son kayıttan beri: koşu sürerken birkaç saniyeyi geçmemeli (veri akışının sürekliliği). Hatalı mesaj: çözülemeyip hatalar tablosuna yazılan mesajlar (bütün koşular).",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 5,
+    "w": 12,
+    "h": 6
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 1,
+     "queryType": "table",
+     "rawSql": "SELECT count() AS `Ölçüm kaydı`, round(count() / greatest(dateDiff('millisecond', min(duvar_zamani), max(duvar_zamani)) / 1000, 0.001)) AS `İşlenen kayıt/s`, round(avg((toUnixTimestamp64Milli(eklenme) - toUnixTimestamp64Milli(duvar_zamani)) / 1000), 2) AS `SUMO → ClickHouse ort.`, round((toUnixTimestamp64Milli(now64(3)) - toUnixTimestamp64Milli(max(eklenme))) / 1000) AS `Son kayıttan beri`, (SELECT count() FROM hatalar) AS `Hatalı mesaj` FROM olcumler WHERE kosu_id = '${kid}'"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "text"
+     },
+     "decimals": 0
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "SUMO → ClickHouse ort."
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       },
+       {
+        "id": "decimals",
+        "value": 2
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Son kayıttan beri"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Hatalı mesaj"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "thresholds"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "green",
+           "value": null
+          },
+          {
+           "color": "red",
+           "value": 1
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "reduceOptions": {
+     "values": false,
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/"
+    },
+    "orientation": "horizontal",
+    "colorMode": "none",
+    "graphMode": "none",
+    "justifyMode": "center",
+    "textMode": "auto",
+    "wideLayout": true,
+    "showPercentChange": false
+   }
+  },
+  {
+   "id": 7,
+   "type": "trend",
+   "title": "Kuyruk — duran araç (ortalama)",
+   "description": "Kavşağın bütün giriş şeritlerinde duran araç sayısı, seçili pencere uzunluğunda ortalama (Spark).",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 11,
+    "w": 12,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 1,
+     "queryType": "table",
+     "rawSql": "SELECT pencere_bitis_s AS zaman_s, maxIf(ort_kuyruk_arac, kavsak = 'K1') AS K1, maxIf(ort_kuyruk_arac, kavsak = 'K2') AS K2, maxIf(ort_kuyruk_arac, kavsak = 'K3') AS K3 FROM gostergeler FINAL WHERE kosu_id = '${kid}' AND pencere_s = ${pencere} GROUP BY zaman_s ORDER BY zaman_s"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": true,
+      "axisPlacement": "auto",
+      "lineInterpolation": "smooth"
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "^(?!zaman_s$).*"
+      },
+      "properties": [
+       {
+        "id": "min",
+        "value": 0
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K1"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#3274D9"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K2"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#FF9830"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K3"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#73BF69"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "zaman_s"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Simülasyon zamanı (s)"
+       },
+       {
+        "id": "unit",
+        "value": "none"
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "xField": "zaman_s",
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "id": 8,
+   "type": "trend",
+   "title": "Ortalama bekleme süresi (s)",
+   "description": "Detektör alanındaki araçların kesintisiz bekleme süresi, araç sayısıyla ağırlıklı ortalama (Spark).",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 11,
+    "w": 12,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 1,
+     "queryType": "table",
+     "rawSql": "SELECT pencere_bitis_s AS zaman_s, maxIf(ort_bekleme_s, kavsak = 'K1') AS K1, maxIf(ort_bekleme_s, kavsak = 'K2') AS K2, maxIf(ort_bekleme_s, kavsak = 'K3') AS K3 FROM gostergeler FINAL WHERE kosu_id = '${kid}' AND pencere_s = ${pencere} GROUP BY zaman_s ORDER BY zaman_s"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: s",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": true,
+      "axisPlacement": "auto",
+      "lineInterpolation": "smooth"
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "^(?!zaman_s$).*"
+      },
+      "properties": [
+       {
+        "id": "min",
+        "value": 0
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K1"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#3274D9"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K2"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#FF9830"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K3"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#73BF69"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "zaman_s"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Simülasyon zamanı (s)"
+       },
+       {
+        "id": "unit",
+        "value": "none"
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "xField": "zaman_s",
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "id": 9,
+   "type": "trend",
+   "title": "Aktif sinyal planı (zaman çizelgesi)",
+   "description": "Her kavşağın SUMO'daki sinyal planı (kontrol değişikliklerinin zaman çizelgesi). Çizgiler üst üste binmesin diye K2 ve K3 biraz yukarı kaydırıldı. Sabit zamanlı koşuda hepsi A'dır.",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 20,
+    "w": 12,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 1,
+     "queryType": "table",
+     "rawSql": "SELECT zaman_s, anyIf(multiIf(program = 'adaptif_B', 1, program = 'adaptif_C', 2, 0) + 0.0, kavsak = 'K1') AS K1, anyIf(multiIf(program = 'adaptif_B', 1, program = 'adaptif_C', 2, 0) + 0.06, kavsak = 'K2') AS K2, anyIf(multiIf(program = 'adaptif_B', 1, program = 'adaptif_C', 2, 0) + 0.12, kavsak = 'K3') AS K3 FROM olcumler WHERE kosu_id = '${kid}' GROUP BY zaman_s ORDER BY zaman_s"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never",
+      "spanNulls": true,
+      "axisPlacement": "auto",
+      "lineInterpolation": "stepAfter"
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K1"
+      },
+      "properties": [
+       {
+        "id": "min",
+        "value": -0.3
+       },
+       {
+        "id": "max",
+        "value": 2.4
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "range",
+          "options": {
+           "from": -0.5,
+           "to": 0.5,
+           "result": {
+            "text": "A"
+           }
+          }
+         },
+         {
+          "type": "range",
+          "options": {
+           "from": 0.5,
+           "to": 1.5,
+           "result": {
+            "text": "B"
+           }
+          }
+         },
+         {
+          "type": "range",
+          "options": {
+           "from": 1.5,
+           "to": 2.5,
+           "result": {
+            "text": "C"
+           }
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K2"
+      },
+      "properties": [
+       {
+        "id": "min",
+        "value": -0.3
+       },
+       {
+        "id": "max",
+        "value": 2.4
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "range",
+          "options": {
+           "from": -0.5,
+           "to": 0.5,
+           "result": {
+            "text": "A"
+           }
+          }
+         },
+         {
+          "type": "range",
+          "options": {
+           "from": 0.5,
+           "to": 1.5,
+           "result": {
+            "text": "B"
+           }
+          }
+         },
+         {
+          "type": "range",
+          "options": {
+           "from": 1.5,
+           "to": 2.5,
+           "result": {
+            "text": "C"
+           }
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K3"
+      },
+      "properties": [
+       {
+        "id": "min",
+        "value": -0.3
+       },
+       {
+        "id": "max",
+        "value": 2.4
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "range",
+          "options": {
+           "from": -0.5,
+           "to": 0.5,
+           "result": {
+            "text": "A"
+           }
+          }
+         },
+         {
+          "type": "range",
+          "options": {
+           "from": 0.5,
+           "to": 1.5,
+           "result": {
+            "text": "B"
+           }
+          }
+         },
+         {
+          "type": "range",
+          "options": {
+           "from": 1.5,
+           "to": 2.5,
+           "result": {
+            "text": "C"
+           }
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K1"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#3274D9"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K2"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#FF9830"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K3"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#73BF69"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "zaman_s"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Simülasyon zamanı (s)"
+       },
+       {
+        "id": "unit",
+        "value": "none"
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "xField": "zaman_s",
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "id": 10,
+   "type": "trend",
+   "title": "Ortalama hız (km/sa)",
+   "description": "Detektör alanındaki araçların ortalama hızı (Spark).",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 20,
+    "w": 12,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 1,
+     "queryType": "table",
+     "rawSql": "SELECT pencere_bitis_s AS zaman_s, maxIf(ort_hiz_ms * 3.6, kavsak = 'K1') AS K1, maxIf(ort_hiz_ms * 3.6, kavsak = 'K2') AS K2, maxIf(ort_hiz_ms * 3.6, kavsak = 'K3') AS K3 FROM gostergeler FINAL WHERE kosu_id = '${kid}' AND pencere_s = ${pencere} GROUP BY zaman_s ORDER BY zaman_s"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "velocitykmh",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": true,
+      "axisPlacement": "auto",
+      "lineInterpolation": "smooth"
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "^(?!zaman_s$).*"
+      },
+      "properties": [
+       {
+        "id": "min",
+        "value": 0
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K1"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#3274D9"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K2"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#FF9830"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K3"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#73BF69"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "zaman_s"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Simülasyon zamanı (s)"
+       },
+       {
+        "id": "unit",
+        "value": "none"
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "xField": "zaman_s",
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  },
+  {
+   "id": 11,
+   "type": "table",
+   "title": "Plan değişiklikleri (karar servisi)",
+   "description": "Karar servisinin plan değiştirdiği pencereler (en yeni üstte). Yeni plan SUMO'da bir sonraki döngü başında uygulanır. Kural: 'yüksek' 2 pencere üst üste → B (ana kol kuyruğu fazla) ya da C (yan kol fazla); 'düşük' 2 pencere → A; iki değişiklik arası en az 200 s.",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 29,
+    "w": 12,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 1,
+     "queryType": "table",
+     "rawSql": "SELECT pencere_bitis_s AS `Karar (sim. s)`, kavsak AS `Kavşak`, concat(etkin_plan, ' → ', hedef_plan) AS `Plan`, duzey AS `Düzey`, ana_kuyruk AS `Ana kuyruk`, yan_kuyruk AS `Yan kuyruk`, round((toUnixTimestamp64Milli(karar_zamani) - toUnixTimestamp64Milli(son_kayit_zamani)) / 1000, 2) AS `Gecikme (s)` FROM kararlar FINAL WHERE kosu_id = '${kid}' AND plan_degisimi ORDER BY pencere_bitis_s DESC, kavsak"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "decimals": 1,
+     "custom": {
+      "align": "center",
+      "minWidth": 50
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Karar (sim. s)"
+      },
+      "properties": [
+       {
+        "id": "decimals",
+        "value": 0
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Gecikme (s)"
+      },
+      "properties": [
+       {
+        "id": "decimals",
+        "value": 2
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm"
+   }
+  },
+  {
+   "id": 12,
+   "type": "trend",
+   "title": "Karar zinciri gecikmesi (s, gerçek zaman)",
+   "description": "Her karar penceresinde (üç kavşağın ortalaması) gecikmenin parçaları: ölçümün SUMO'da yazılması → Spark göstergesi → karar servisinin kararı. Kararın SUMO'ya ulaşması ~0.01 s ekler.",
+   "datasource": {
+    "type": "grafana-clickhouse-datasource",
+    "uid": "clickhouse"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 29,
+    "w": 12,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-clickhouse-datasource",
+      "uid": "clickhouse"
+     },
+     "editorType": "sql",
+     "format": 1,
+     "queryType": "table",
+     "rawSql": "SELECT pencere_bitis_s AS zaman_s, avg((toUnixTimestamp64Milli(gosterge_zamani) - toUnixTimestamp64Milli(son_kayit_zamani)) / 1000) AS `SUMO → Spark`, avg((toUnixTimestamp64Milli(karar_zamani) - toUnixTimestamp64Milli(gosterge_zamani)) / 1000) AS `Spark → karar`, avg((toUnixTimestamp64Milli(karar_zamani) - toUnixTimestamp64Milli(son_kayit_zamani)) / 1000) AS `Uçtan uca (ölçüm → karar)` FROM kararlar FINAL WHERE kosu_id = '${kid}' GROUP BY zaman_s ORDER BY zaman_s"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: s",
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "showPoints": "never",
+      "spanNulls": true,
+      "axisPlacement": "auto",
+      "lineInterpolation": "smooth"
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "^(?!zaman_s$).*"
+      },
+      "properties": [
+       {
+        "id": "min",
+        "value": 0
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K1"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#3274D9"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K2"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#FF9830"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "K3"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#73BF69"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "zaman_s"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Simülasyon zamanı (s)"
+       },
+       {
+        "id": "unit",
+        "value": "none"
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "xField": "zaman_s",
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   }
+  }
+ ]
+}
