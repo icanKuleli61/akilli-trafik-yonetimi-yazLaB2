@@ -1,7 +1,12 @@
 # Akıllı Trafik Yönetim Sistemi - servisler
 #
-#   docker compose up -d --build                bütün servisleri başlat (ilk sefer imajlar derlenir)
-#   docker compose ps                           durum (kafka "healthy" olmalı)
+#   docker compose up -d --build                TEK KOMUT: bütün servisleri başlatır ve servisler hazır olunca bir
+#                                               tanıtım koşusu yapar (S2 adaptif, tohum 42; ilk sefer imajlar
+#                                               derlenir, ~5-10 dk). Bilgisayarda yalnızca Docker gerekir.
+#   docker compose logs -f simulasyon           tanıtım koşusunun ilerlemesi (bitince container durur: Exited (0))
+#   docker compose run --rm simulasyon python betikler/ana.py --senaryo S3 --kontrol hepsi   başka koşular
+#   docker compose run --rm simulasyon python betikler/ana.py --deney                        bütün deney
+#   docker compose ps -a                        durum (kafka, clickhouse, spark, karar "healthy" olmalı)
 #   docker compose logs -f spark-gostergeler    Spark'ın ürettiği kavşak göstergeleri (terminal çıktısı)
 #   docker compose logs -f karar-servisi        karar servisinin plan değişiklikleri
 #   python betikler/clickhouse_ozet.py          ClickHouse'a yazılan kayıtların özeti
@@ -9,7 +14,8 @@
 #   docker compose down                         durdur (down -v: Kafka mesajları, Spark checkpoint'i, ClickHouse ve Grafana
 #                                               verileri de silinir)
 #
-# SUMO + TraCI istemcisi bilgisayarda çalışır (python betikler/ana.py) ve Kafka'ya localhost:9092 üzerinden bağlanır.
+# SUMO + TraCI istemcisi "simulasyon" servisinde çalışır (Kafka: kafka:29092). İstenirse bilgisayarda da çalışır
+# (python betikler/ana.py; SUMO kurulu ve SUMO_HOME tanımlı olmalı) ve Kafka'ya localhost:9092 üzerinden bağlanır.
 # Container'lar Kafka'ya kafka:29092 adresinden bağlanır. Topic adları ayarlar/kafka_ayarlari.py içindedir.
 # Akış (kapalı çevrim):
 #   SUMO -> trafik.olcumler -> spark-gostergeler (10 / 60 / 100 s pencereler) -> trafik.gostergeler
@@ -50,6 +56,7 @@ services:
       timeout: 10s
       retries: 12
       start_period: 15s
+    restart: unless-stopped                 # Docker / bilgisayar yeniden başlayınca Kafka da kendiliğinden açılır
 
   spark-gostergeler:
     build: ./docker/spark                   # apache/spark:3.5.6-python3 + Kafka bağlayıcısı + pandas/pyarrow
@@ -64,6 +71,7 @@ services:
       PYTHONPATH: /proje:/proje/betikler:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
       SPARK_BASLANGIC: ${SPARK_BASLANGIC:-latest}     # ilk başlangıçta: latest (yeni mesajlar) | earliest (baştan)
       SPARK_KONSOL: ${SPARK_KONSOL:-ozet}             # ozet | hepsi | yok
+      HAZIR_DOSYASI: /tmp/hazir                       # ilk mikro-parti bitince yazılır (sağlık denetimi)
     volumes:
       - ./ayarlar:/proje/ayarlar:ro
       - ./betikler:/proje/betikler:ro
@@ -73,6 +81,12 @@ services:
     command: ["/opt/spark/bin/spark-submit", "--master", "local[2]", "--driver-memory", "1g",
               "--conf", "spark.sql.execution.arrow.pyspark.enabled=true",
               "/proje/betikler/spark_gostergeler.py"]
+    healthcheck:                                      # "healthy": akış sorgusu çalışıyor ve Kafka'yı okuyor
+      test: ["CMD-SHELL", "test -f /tmp/hazir"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 120s
     restart: unless-stopped
 
   karar-servisi:
@@ -85,10 +99,17 @@ services:
     environment:
       KAFKA_SUNUCU: kafka:29092
       KARAR_BASLANGIC: ${KARAR_BASLANGIC:-latest}     # grup offset'i yoksa: latest | earliest
+      HAZIR_DOSYASI: /tmp/hazir                       # topic bölümleri atanınca yazılır (sağlık denetimi)
     volumes:
       - ./ayarlar:/proje/ayarlar:ro
       - ./betikler:/proje/betikler:ro
     command: ["python", "/proje/betikler/karar_servisi.py"]
+    healthcheck:                                      # "healthy": trafik.gostergeler dinleniyor
+      test: ["CMD-SHELL", "test -f /tmp/hazir"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 60s
     restart: unless-stopped
 
   clickhouse:
@@ -152,6 +173,35 @@ services:
     ports:
       - "3000:3000"                                 # http://localhost:3000
     restart: unless-stopped
+
+  simulasyon:
+    build: ./docker/simulasyon              # python:3.12-slim + SUMO 1.28.0 (eclipse-sumo) + confluent-kafka + matplotlib
+    image: trafik-simulasyon:1.28.0
+    container_name: trafik-simulasyon
+    depends_on:                             # SUMO, veri hattının her halkası hazır olunca başlar
+      kafka:
+        condition: service_healthy
+      spark-gostergeler:
+        condition: service_healthy
+      karar-servisi:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    environment:
+      KAFKA_SUNUCU: kafka:29092
+      TZ: ${TZ:-Europe/Istanbul}            # koşu kimliğindeki saat (bilgisayardaki koşularla aynı)
+      # Container içinden ClickHouse (betikler/performans.py, clickhouse_ozet.py bu servisle çalıştırılırsa)
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_VERITABANI: ${CLICKHOUSE_VERITABANI:-trafik}
+      CLICKHOUSE_KULLANICI: ${CLICKHOUSE_KULLANICI:-trafik}
+      CLICKHOUSE_SIFRE: ${CLICKHOUSE_SIFRE:-trafik}
+    volumes:
+      - .:/proje                            # simulasyon/ girdileri okunur, koşu çıktıları sonuclar/ altına yazılır
+    # Tanıtım koşusu: kapalı çevrim (SUMO -> Kafka -> Spark -> karar servisi -> SUMO), ~3 dk. --ozet-yok: depodaki
+    # deney tabloları (sonuclar/*.md, metrik_ozeti.csv) tek bir koşuyla yeniden üretilmez.
+    command: ["python", "betikler/ana.py", "--senaryo", "${TANITIM_SENARYO:-S2}",
+              "--kontrol", "${TANITIM_KONTROL:-adaptif}", "--tohum", "${TANITIM_TOHUM:-42}", "--ozet-yok"]
+    restart: "no"                           # koşu bitince durur; yeniden: docker compose start simulasyon
 
 volumes:
   spark-veri:

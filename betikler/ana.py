@@ -8,6 +8,7 @@ tohumla çalıştırır ve sonuç tablolarını üretir. Bütün ayarlar ayarlar
   python betikler/ana.py --deney                                      # S1-S3 x sabit/adaptif x tüm tohumlar
   python betikler/ana.py --senaryo S1 --kontrol adaptif --gui         # sumo-gui ile izle
   python betikler/ana.py --senaryo S2 --kontrol adaptif --karar yerel # kararı karar servisi yerine yerel ver
+  python betikler/ana.py --senaryo S2 --kontrol adaptif --ozet-yok    # sonuç tablolarını yeniden üretme
 
 Her çalıştırmada:
   1. Sinyal ayarları değiştiyse sinyal XML'leri yeniden üretilir ve doğrulanır (hata varsa durur).
@@ -34,6 +35,10 @@ def main(varsayilan_kontrol="sabit"):
     p.add_argument("--deney", action="store_true",
                    help="bütün deney: bütün senaryolar x sabit/adaptif x bütün tohumlar")
     p.add_argument("--gui", action="store_true", help="sumo-gui ile aç")
+    p.add_argument("--ozet-yok", action="store_true",
+                   help="koşudan sonra sonuç tablolarını (metrik_ozeti.csv, *_karsilastirma.md) yeniden üretme "
+                        "(docker compose up ile yapılan tanıtım koşusu bunu kullanır: depodaki deney tabloları "
+                        "tek bir koşuyla değişmesin)")
     p.add_argument("--karar", choices=["servis", "yerel"], default=ay["karar"]["kaynak"],
                    help="adaptif kontrolde kararı kim verir: servis (Kafka -> Spark -> karar servisi; Docker "
                         "servisleri açık olmalı) ya da yerel (SUMO ile aynı süreçte). Varsayılan: "
@@ -60,7 +65,7 @@ def main(varsayilan_kontrol="sabit"):
         for t in tohumlar:
             for k in kontroller:
                 calistir(s, t, k, a.gui, karar=a.karar)
-    if not a.gui:
+    if not a.gui and not a.ozet_yok:
         tumunu_ozetle()
 
 

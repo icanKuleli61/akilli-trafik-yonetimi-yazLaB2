@@ -170,11 +170,22 @@ def main():
     from confluent_kafka import Consumer, Producer
     if AD["pencere_s"] not in AY["spark"]["pencereler_s"]:
         raise SystemExit(f"Spark {AD['pencere_s']} s pencere üretmiyor (spark_ayarlari.py -> pencereler_s)")
+    # Hazır dosyası (Docker sağlık denetimi): topic bölümleri bu servise atanınca yazılır; simülasyon servisi bunu
+    # bekler ki SUMO'nun ilk penceresinin göstergeleri karar servisi dinlemeye başlamadan gelmesin
+    hazir_dosyasi = os.environ.get("HAZIR_DOSYASI")
+    if hazir_dosyasi and os.path.exists(hazir_dosyasi):
+        os.remove(hazir_dosyasi)
+
+    def atandi(_tuketici, bolumler):
+        if hazir_dosyasi and bolumler and not os.path.exists(hazir_dosyasi):
+            open(hazir_dosyasi, "w").close()
+            yaz(f"hazır: {len(bolumler)} bölüm atandı")
+
     topicleri_hazirla()
     tuketici = Consumer({"bootstrap.servers": SUNUCU, "group.id": KA["tuketici_grubu"],
                          "auto.offset.reset": KA["baslangic"], "enable.auto.commit": True})
     uretici = Producer({"bootstrap.servers": SUNUCU, "client.id": "karar-servisi", **KA["uretici"]})
-    tuketici.subscribe([TOPIC_GIRDI])
+    tuketici.subscribe([TOPIC_GIRDI], on_assign=atandi)
     servis = KararServisi()
     yaz(f"Kafka {SUNUCU} | girdi {TOPIC_GIRDI} ({AD['pencere_s']} s pencereler) -> çıktı {TOPIC_CIKTI} | "
         f"eşikler {AD['esikler']} | ardışık pencere {AD['ardisik_pencere']}, min. kontrol aralığı "

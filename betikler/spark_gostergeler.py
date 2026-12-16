@@ -155,6 +155,11 @@ def gecersizleri_say(df, parti):
 
 
 def main():
+    # Hazır dosyası (Docker sağlık denetimi): ilk mikro-parti bitince yazılır; simülasyon servisi bunu bekler ki
+    # SUMO'nun ilk ölçümleri Spark Kafka'yı okumaya başlamadan gönderilmesin (başlangıç "latest")
+    hazir_dosyasi = os.environ.get("HAZIR_DOSYASI")
+    if hazir_dosyasi and os.path.exists(hazir_dosyasi):
+        os.remove(hazir_dosyasi)
     topicleri_hazirla()
     spark = (SparkSession.builder.appName("trafik-gostergeler")
              .config("spark.sql.shuffle.partitions", "3")
@@ -189,6 +194,9 @@ def main():
     son, son_parti = time.time(), -1      # işlenen kayıt/saniye (PDF §8): son rapordan bu yana biten partiler
     while sorgu.isActive:
         sorgu.awaitTermination(5)
+        if hazir_dosyasi and sorgu.lastProgress and not os.path.exists(hazir_dosyasi):
+            open(hazir_dosyasi, "w").close()
+            print("[spark] hazır: ilk mikro-parti tamamlandı, Kafka okunuyor", flush=True)
         if time.time() - son >= SP["ilerleme_araligi_s"]:
             son = time.time()
             p = [x for x in sorgu.recentProgress if x["batchId"] > son_parti]

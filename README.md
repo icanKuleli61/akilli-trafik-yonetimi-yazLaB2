@@ -6,17 +6,57 @@ içeren SUMO ortamı. Bütün ayarlar `ayarlar/` klasöründeki **Python dosyala
 
 > Adaptif kontrol kapalı çevrimdir: SUMO → Kafka → Spark (pencere göstergeleri) → **karar servisi** (eşik kuralı) →
 > Kafka → SUMO (TraCI). Bütün ölçüm, gösterge ve kararlar **ClickHouse**'ta saklanır ve **Grafana** panosunda canlı
-> izlenir (http://localhost:3000). Kafka, Spark, karar servisi, ClickHouse ve Grafana Docker Compose ile çalışır.
+> izlenir (http://localhost:3000). SUMO dahil bütün servisler Docker Compose ile **tek komutla** başlar.
 > MADQN / QMIX / MAPPO kapsam dışıdır
 > (PDF §2: makine öğrenmesi kullanılmayacak).
 
-## En hızlı yol
+## En hızlı yol: tek komut
+
+Bilgisayarda yalnızca [Docker Desktop](https://www.docker.com/products/docker-desktop/) (ya da Docker Engine +
+Compose v2) gerekir; SUMO, Python ve kütüphaneler container'ların içindedir. Proje klasöründe:
 
 ```bash
-docker compose up -d --build                             # Kafka + Spark + karar servisi + ClickHouse + Grafana
+docker compose up -d --build
+```
+
+Bu komut altı servisi sırayla başlatır ve sistem hazır olunca bir **tanıtım koşusu** yapar:
+
+| Servis | Container | Görevi |
+|---|---|---|
+| `kafka` | trafik-kafka | veri akışı (topic'ler: `trafik.olcumler`, `trafik.gostergeler`, `trafik.kararlar`, `trafik.kosular`) |
+| `spark-gostergeler` | trafik-spark | pencere göstergeleri (10 / 60 / 100 s) |
+| `karar-servisi` | trafik-karar | eşik kuralı → plan kararı |
+| `clickhouse` | trafik-clickhouse | bütün ölçüm, gösterge ve kararların saklanması |
+| `grafana` | trafik-grafana | canlı pano: http://localhost:3000 (giriş gerekmez) |
+| `simulasyon` | trafik-simulasyon | SUMO 1.28 + TraCI: S2 adaptif, tohum 42 (~3 dk), sonra durur |
+
+`simulasyon` servisi Kafka, ClickHouse, Spark ve karar servisi **hazır** (`healthy`) olmadan başlamaz: Spark ilk
+mikro-partisini bitirmeden ve karar servisi topic'i dinlemeye başlamadan gönderilen ölçümler kaybolmasın diye.
+İlk çalıştırmada imajlar indirilip derlenir (~5-10 dk, internet gerekir); sonraki başlatmalar ~40 s sürer.
+
+```bash
+docker compose ps -a                         # simulasyon dışındakiler "Up (healthy)"; simulasyon bitince "Exited (0)"
+docker compose logs -f simulasyon            # tanıtım koşusunun çıktısı (sonunda: 132 karar alındı, 0 eksik)
+docker compose run --rm simulasyon python betikler/ana.py --senaryo S1 --kontrol sabit   # başka bir koşu
+docker compose run --rm simulasyon python betikler/ana.py --deney        # bütün deney: S1-S3 x sabit/adaptif x 3 tohum
+docker compose run --rm simulasyon python betikler/performans.py kosu    # sistem performansı ölçümü
+docker compose down                          # durdur (down -v: Kafka, ClickHouse, Grafana verileri de silinir)
+```
+
+Koşu çıktıları bilgisayardaki `sonuclar/` klasörüne yazılır. Tanıtım koşusu `--ozet-yok` ile çalışır: depodaki
+deney tabloları (`sonuclar/*.md`, `metrik_ozeti.csv`) tek bir koşuyla değişmez; `--deney` koşusu bunları yeniden
+üretir. Tanıtım koşusunun senaryosu `TANITIM_SENARYO`, `TANITIM_KONTROL`, `TANITIM_TOHUM` ortam değişkenleriyle
+değiştirilebilir (ör. `TANITIM_SENARYO=S3 docker compose up -d`).
+
+**Docker'sız / sumo-gui ile** (SUMO 1.28 kurulu, `SUMO_HOME` tanımlı, `pip install -r requirements.txt`): aynı
+komutlar bilgisayarda da çalışır; Docker servisleri açıksa Kafka'ya `localhost:9092`, ClickHouse'a `localhost:8123`
+üzerinden bağlanır.
+
+```bash
 python betikler/ana.py --senaryo S1 --kontrol sabit      # S1, sabit zamanlı, tohum 42
 python betikler/ana.py --senaryo S2 --kontrol adaptif    # S2, adaptif kontrol (kararlar karar servisinden, ~2.5 dk)
 python betikler/ana.py --deney                           # bütün deney: S1-S3 x sabit/adaptif x 3 tohum (~25 dk)
+python betikler/ana.py --senaryo S2 --kontrol adaptif --gui           # sumo-gui ile izle
 python betikler/ana.py --senaryo S2 --kontrol adaptif --karar yerel   # Docker'sız: karar SUMO ile aynı süreçte
 ```
 
@@ -135,7 +175,7 @@ Canlı veri toplayıcısı her kaydı JSONL dosyasına yazdıktan sonra **aynı 
 (`betikler/kafka_yayinci.py`, ayarlar `ayarlar/kafka_ayarlari.py`). Kafka, Docker Compose ile çalışır:
 
 ```bash
-docker compose up -d                                   # Kafka'yı başlat (Docker Desktop açık olmalı)
+docker compose up -d                                   # servisleri başlat, Kafka dahil (Docker Desktop açık olmalı)
 docker compose ps                                      # trafik-kafka "healthy" olmalı
 python betikler/ana.py --senaryo S2 --kontrol adaptif  # koşu: kayıtlar JSONL + Kafka
 python betikler/kafka_tuket.py --ozet                  # Kafka'daki mesajlar: koşu / kavşak başına sayılar
@@ -182,7 +222,7 @@ ayarlar `ayarlar/spark_ayarlari.py`. Spark, `trafik.olcumler`'i okur; K1, K2, K3
 Kararlar Spark'ta verilmez (PDF §4: analiz ve kontrol katmanları ayrı).
 
 ```bash
-docker compose up -d --build                     # kafka + spark-gostergeler (ilk derleme birkaç dakika)
+docker compose up -d --build                     # bütün servisler (ilk derleme birkaç dakika)
 python betikler/ana.py --senaryo S2 --kontrol adaptif
 docker compose logs -f spark-gostergeler         # kavşak göstergeleri (aşağıdaki gibi)
 python betikler/kafka_tuket.py --topic gostergeler --sayi 3
@@ -243,7 +283,7 @@ SUMO ─TraCI─► canli_veri.py ─► trafik.olcumler ─► Spark (100 s pen
 ```
 
 ```bash
-docker compose up -d --build                      # kafka + spark-gostergeler + karar-servisi
+docker compose up -d --build                      # bütün servisler (kafka + spark-gostergeler + karar-servisi ...)
 python betikler/ana.py --senaryo S2 --kontrol adaptif
 docker compose logs -f karar-servisi              # plan değişiklikleri: "K3 500 s: A -> C (düzey yuksek, ...)"
 python betikler/kafka_tuket.py --topic kararlar --ozet
@@ -484,7 +524,8 @@ Bu depo, mimarideki **"Gerçek Yol Ağı ve Senaryo"** ile **"SUMO / TraCI"** ku
 TrafficProject/
 ├── S1_GUI_ac.bat, S2_GUI_ac.bat, S3_GUI_ac.bat    sumo-gui başlatıcıları (üç kavşak görünümü)
 ├── GUI_gorunum_secerek_ac.bat      senaryo + görünüm (üç kavşak / K1 / K2 / K3 yakın) seçmeli başlatıcı
-├── docker-compose.yml              servisler: Kafka, Spark, karar servisi, ClickHouse, Grafana
+├── docker-compose.yml              servisler: Kafka, Spark, karar servisi, ClickHouse, Grafana, simülasyon (SUMO)
+├── docker/simulasyon/Dockerfile    simülasyon imajı (python 3.12-slim + SUMO 1.28.0 (eclipse-sumo) + confluent-kafka)
 ├── docker/spark/Dockerfile         Spark imajı (apache/spark 3.5.6 + Kafka bağlayıcısı + pandas/pyarrow)
 ├── docker/karar/Dockerfile         karar servisi imajı (python 3.12-slim + confluent-kafka)
 ├── docker/clickhouse/init/         ClickHouse şeması: Kafka'dan okuyan tablolar (01_tablolar.sh)
@@ -512,16 +553,24 @@ Depo, simülasyonun bütün bağımlılıklarını içerir: ham OSM verisi, ağ 
 9 rota dosyası, senaryo yapılandırmaları ve GUI görünümleri. Hiçbir dosyada bilgisayara özgü mutlak yol yoktur;
 bütün yollar proje köküne göredir, internet bağlantısı gerekmez.
 
+**Yalnızca Docker ile (önerilen):** `docker compose up -d --build` yeter (yukarıda, "En hızlı yol"). SUMO
+container'da Eclipse SUMO'nun resmî Python paketiyle (`eclipse-sumo==1.28.0`) çalışır. Bu yol, depo temiz bir
+klasöre klonlanıp boş Kafka / ClickHouse / Grafana ile denendi. Tanıtım koşusu Windows'taki SUMO 1.28.0 ile aynı
+sonucu verdi: 3151 araç, ort. bekleme 170.75 s, aynı 16 plan değişikliği, 132 / 132 karar.
+
+**Bilgisayarda (sumo-gui ile izlemek ya da Docker'sız çalıştırmak için):**
+
 1. [SUMO 1.28](https://sumo.dlr.de/docs/Downloads.php) kurun ve `SUMO_HOME` ortam değişkenini tanımlayın
    (Windows kurucusu bunu kendisi yapar). `sumo-gui` komutunun PATH'te olduğunu `sumo-gui --version` ile kontrol edin.
 2. Python 3.10+ ile: `pip install -r requirements.txt`
-   Kafka, Spark, ClickHouse ve Grafana için ayrıca [Docker Desktop](https://www.docker.com/products/docker-desktop/) ve `docker compose up -d --build`
+   Kafka, Spark, ClickHouse ve Grafana için ayrıca `docker compose up -d --build`
    (Kafka çalışmıyorsa sabit koşular yine çalışır, yalnızca uyarı yazar; adaptif koşular karar servisi için
    Kafka ister, Docker'sız denemek için `--karar yerel`).
 3. Simülasyonu açın: Windows'ta `S1_GUI_ac.bat`, `S2_GUI_ac.bat`, `S3_GUI_ac.bat`; Linux/macOS'ta
    `sumo-gui -c simulasyon/senaryolar/S1_normal/S1_normal.sumocfg` (S2, S3 için tablodaki komutlar).
 4. Metrikleri ve doğrulamayı üretmek için (koşu çıktıları depoda değildir, ~40 MB):
-   `python betikler/ana.py --deney`, ardından `python betikler/dogrula.py` ve `python betikler/sinyal_dogrula.py`.
+   `python betikler/ana.py --deney`, ardından `python betikler/dogrula.py` ve `python betikler/sinyal_dogrula.py`
+   (Docker ile: her komutun başına `docker compose run --rm simulasyon` eklenir).
 
 Not: Rota dosyaları depodadır; sabit zamanlı ve adaptif kontrol **aynı** rota dosyalarıyla karşılaştırılacaktır.
 Klonlamada dosya tarihleri değiştiği için betikler rotaları aynı tohumla yeniden üretebilir; aynı SUMO sürümüyle
@@ -701,8 +750,10 @@ Hocanın isterlerine göre madde madde durum, OSM doğrulaması ve görsel değe
   simülasyon zamanı ilerlemez.
 - **Karar servisinin durumu bellektedir.** Servis bir koşunun ortasında yeniden başlarsa o koşunun ardışık pencere
   sayaçları sıfırlanır. Minimum kontrol aralığı karar anına (pencere bitişi) göre sayılır.
-- **Saat farkı:** Gecikme Windows ve Docker (WSL2) saatleri arasındaki farkları içerir; ölçümde bu fark milisaniye
-  düzeyindedir.
+- **Saat farkı:** SUMO bilgisayarda çalıştığında gecikme Windows ve Docker (WSL2) saatleri arasındaki farkı içerir;
+  ölçümde bu fark milisaniye düzeyindedir. `simulasyon` servisiyle bütün servisler aynı saati kullanır.
+- **sumo-gui container'da yoktur.** Simülasyonu görsel izlemek için SUMO bilgisayara kurulmalıdır (`*_GUI_ac.bat`
+  ya da `--gui`); Docker'daki koşular `sumo` (arayüzsüz) ile yapılır ve Grafana'dan izlenir.
 - **Bekleme süresi ağa giriş gecikmesini içermez.** S2/S3'te araçların bir kısmı giriş şeridi dolu olduğu için ağın
   dışında bekler (S3'te kapatılan `89795741#1` aynı zamanda MEC güneybatı giriş kenarıdır). Bu yüzden tablolarda
   `ort_giris_gecikmesi_s` ve `giremeyen_arac` ayrıca raporlanır; karşılaştırmada ikisi birlikte okunmalıdır.
