@@ -201,9 +201,12 @@ services:
     volumes:
       - .:/proje                            # simulasyon/ girdileri okunur, koşu çıktıları sonuclar/ altına yazılır
     # Tanıtım koşusu: kapalı çevrim (SUMO -> Kafka -> Spark -> karar servisi -> SUMO), ~3 dk. --ozet-yok: depodaki
-    # deney tabloları (sonuclar/*.md, metrik_ozeti.csv) tek bir koşuyla yeniden üretilmez.
+    # deney tabloları (sonuclar/*.md, metrik_ozeti.csv) tek bir koşuyla yeniden üretilmez. --cikti-dizini: çıktılar
+    # ayrı klasöre (sonuclar/tanitim/<senaryo>_<kontrol>/) yazılır; deney koşularının klasörleri
+    # (sonuclar/<senaryo>/<kontrol>/t<tohum>/) değişmez.
     command: ["python", "betikler/ana.py", "--senaryo", "${TANITIM_SENARYO:-S2}",
-              "--kontrol", "${TANITIM_KONTROL:-adaptif}", "--tohum", "${TANITIM_TOHUM:-42}", "--ozet-yok"]
+              "--kontrol", "${TANITIM_KONTROL:-adaptif}", "--tohum", "${TANITIM_TOHUM:-42}", "--ozet-yok",
+              "--cikti-dizini", "sonuclar/tanitim/${TANITIM_SENARYO:-S2}_${TANITIM_KONTROL:-adaptif}"]
     restart: "no"                           # koşu bitince durur; yeniden: docker compose start simulasyon
 
 volumes:

@@ -28,13 +28,14 @@ from talep_olustur import beklenen_arac_sayisi, rota_guncel, rota_yolu, talep_ol
 ay = ayarlari_oku()
 
 
-def calistir(senaryo, tohum, kontrol="sabit", gui=False, karar=None):
-    """karar: adaptif kontrolde karar kaynağı "servis" | "yerel" (None: ayarlar/karar_ayarlari.py)."""
+def calistir(senaryo, tohum, kontrol="sabit", gui=False, karar=None, dizin=None):
+    """karar: adaptif kontrolde karar kaynağı "servis" | "yerel" (None: ayarlar/karar_ayarlari.py).
+    dizin: çıktı klasörü (None: sonuclar/<senaryo_klasoru>/<kontrol>/t<tohum>/, deney koşularının yeri)."""
     sc = ay["senaryolar"][senaryo]
     rota = rota_yolu(ay, senaryo, tohum)
     if not rota_guncel(ay, rota):       # ağ / talep ayarları değiştiyse rota yeniden üretilir
         talep_uret(senaryo, tohum)
-    dizin = kosu_dizini(ay, senaryo, kontrol, tohum)
+    dizin = dizin or kosu_dizini(ay, senaryo, kontrol, tohum)
     os.makedirs(dizin, exist_ok=True)
     ekler = senaryo_ek_dosyalari(senaryo, dizin, dizin, kontrol=kontrol)
     if gui:

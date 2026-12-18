@@ -43,10 +43,17 @@ def main(varsayilan_kontrol="sabit"):
                    help="adaptif kontrolde kararı kim verir: servis (Kafka -> Spark -> karar servisi; Docker "
                         "servisleri açık olmalı) ya da yerel (SUMO ile aynı süreçte). Varsayılan: "
                         f"{ay['karar']['kaynak']} (karar_ayarlari.py)")
+    p.add_argument("--cikti-dizini", metavar="KLASOR",
+                   help="tek bir koşunun çıktılarını bu klasöre yaz (proje köküne göreli; ör. sonuclar/tanitim/"
+                        "S2_adaptif). docker compose up ile yapılan tanıtım koşusu bunu kullanır: deney koşularının "
+                        "klasörleri (sonuclar/<senaryo>/<kontrol>/t<tohum>/) değişmesin. Yalnızca tek senaryo, tek "
+                        "kontrol ve tek tohumla kullanılabilir")
     a = p.parse_args()
     logging.basicConfig(level=logging.WARNING, format="    [%(levelname)s] %(name)s: %(message)s")
     if a.deney:
         a.senaryo, a.kontrol, a.tum_tohumlar = "hepsi", "hepsi", True
+    if a.cikti_dizini and (a.senaryo == "hepsi" or a.kontrol == "hepsi" or a.tum_tohumlar):
+        p.error("--cikti-dizini yalnızca tek bir koşuyla kullanılabilir (--senaryo, --kontrol ve tek --tohum)")
 
     # 1) sinyal dosyaları güncel mi? (ayar dosyaları değiştiyse yeniden üret + doğrula)
     import sinyal_planlari_olustur as spo
@@ -61,10 +68,15 @@ def main(varsayilan_kontrol="sabit"):
     tohumlar = ay["simulasyon"]["tohumlar"] if a.tum_tohumlar else [a.tohum or ay["simulasyon"]["varsayilan_tohum"]]
     print(f"Koşular: senaryo {calisacak} x kontrol {kontroller} x tohum {tohumlar}"
           + (f" | adaptif karar: {a.karar}" if "adaptif" in kontroller else ""))
+    dizin = None
+    if a.cikti_dizini:
+        from ortak import tam_yol
+        dizin = tam_yol(a.cikti_dizini)
+        print(f"Çıktı klasörü: {a.cikti_dizini}")
     for s in calisacak:
         for t in tohumlar:
             for k in kontroller:
-                calistir(s, t, k, a.gui, karar=a.karar)
+                calistir(s, t, k, a.gui, karar=a.karar, dizin=dizin)
     if not a.gui and not a.ozet_yok:
         tumunu_ozetle()
 
