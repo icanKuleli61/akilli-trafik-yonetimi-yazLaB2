@@ -195,6 +195,9 @@ services:
       CLICKHOUSE_VERITABANI: ${CLICKHOUSE_VERITABANI:-trafik}
       CLICKHOUSE_KULLANICI: ${CLICKHOUSE_KULLANICI:-trafik}
       CLICKHOUSE_SIFRE: ${CLICKHOUSE_SIFRE:-trafik}
+      # Uçtan uca test (betikler/uctan_uca_test.py) Spark arayüzünü ve Grafana'yı container ağından denetler
+      SPARK_UI_URL: http://spark-gostergeler:4040
+      GRAFANA_URL: http://grafana:3000
     volumes:
       - .:/proje                            # simulasyon/ girdileri okunur, koşu çıktıları sonuclar/ altına yazılır
     # Tanıtım koşusu: kapalı çevrim (SUMO -> Kafka -> Spark -> karar servisi -> SUMO), ~3 dk. --ozet-yok: depodaki

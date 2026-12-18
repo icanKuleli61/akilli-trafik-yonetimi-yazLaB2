@@ -13,11 +13,12 @@ Hangi ayar nerede?
   karar_ayarlari.py   karar servisi: karar kaynağı (servis / yerel), senkron bekleme, Kafka tüketici
   clickhouse_ayarlari.py  ClickHouse bağlantısı (sorgu için; ClickHouse Kafka'yı kendisi okur)
   performans_ayarlari.py  sistem performansı ölçümü ve yük testi (betikler/performans.py)
+  test_ayarlari.py    uçtan uca test: koşular, bekleme, gecikme sınırı (betikler/uctan_uca_test.py)
 """
 import copy
 
 from . import (adaptif_ayarlar, arac_ayarlari, canli_veri_ayarlari, clickhouse_ayarlari, genel_ayarlar, harita_ayarlari, kafka_ayarlari,
-               karar_ayarlari, performans_ayarlari, senaryolar, sinyal_ayarlari, spark_ayarlari)
+               karar_ayarlari, performans_ayarlari, senaryolar, sinyal_ayarlari, spark_ayarlari, test_ayarlari)
 
 # Araç talebini (rota dosyalarını) etkileyen ayar dosyaları: bunlar değişince rotalar yeniden üretilir
 TALEP_DOSYALARI = [genel_ayarlar.__file__, arac_ayarlari.__file__, senaryolar.__file__, harita_ayarlari.__file__]
@@ -71,5 +72,6 @@ def sozluk():
         "karar": karar_ayarlari.KARAR,
         "clickhouse": clickhouse_ayarlari.CLICKHOUSE,
         "performans": performans_ayarlari.PERFORMANS,
+        "test": test_ayarlari.TEST,
     }
     return copy.deepcopy(ay)

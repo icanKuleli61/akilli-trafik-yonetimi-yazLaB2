@@ -40,6 +40,7 @@ docker compose logs -f simulasyon            # tanıtım koşusunun çıktısı 
 docker compose run --rm simulasyon python betikler/ana.py --senaryo S1 --kontrol sabit   # başka bir koşu
 docker compose run --rm simulasyon python betikler/ana.py --deney        # bütün deney: S1-S3 x sabit/adaptif x 3 tohum
 docker compose run --rm simulasyon python betikler/performans.py kosu    # sistem performansı ölçümü
+docker compose run --rm simulasyon python betikler/uctan_uca_test.py     # uçtan uca test (~4 dk): GEÇTİ / KALDI
 docker compose down                          # durdur (down -v: Kafka, ClickHouse, Grafana verileri de silinir)
 ```
 
@@ -65,6 +66,8 @@ Canlı pano: http://localhost:3000 (giriş gerekmez; koşu sürerken 5 s'de bir 
 Sonuç tablosu: [`sonuclar/kontrol_karsilastirma.md`](sonuclar/kontrol_karsilastirma.md) (sabit ↔ adaptif, yüzde değişim).
 
 Sistem performansı (gecikme, kayıt/s, süreklilik, yük testi): [`sonuclar/performans_raporu.md`](sonuclar/performans_raporu.md).
+
+Uçtan uca test (bütün zincir, 24 denetim): [`sonuclar/uctan_uca_test_raporu.md`](sonuclar/uctan_uca_test_raporu.md).
 
 ## Ayarlar: neyi nereden değiştiririm?
 
@@ -92,7 +95,8 @@ izin verilmeyen yeşil süresi varsa çalıştırma durur ve nedenini yazar). A�
 | Spark pencereleri, tolerans, zaman aşımı | `ayarlar/spark_ayarlari.py` | `"pencereler_s": [10, 60, 100]`, `"gecikme_toleransi_s": 10` |
 | Kararı kim verir (servis / yerel), senkron bekleme, zaman aşımı | `ayarlar/karar_ayarlari.py` | `"kaynak": "servis"`, `"senkron": True`, `"bekleme_zaman_asimi_s": 20` |
 | ClickHouse bağlantısı (sorgu için) | `ayarlar/clickhouse_ayarlari.py` | `"url": "http://localhost:8123"`, kullanıcı / şifre `trafik` |
-| Performans ölçümü, yük testi kademeleri | `ayarlar/performans_ayarlari.py` | `"yuk_hizlari": [1000, 5000, 20000, 0]`, `"yetisme_siniri_s": 5.0` |
+| Performans ölçümü, yük testi kademeleri | `ayarlar/performans_ayarlari.py` | `"yuk_hizlari": [500, 1000, 2000, 4000, 0]`, `"yetisme_siniri_s": 5.0` |
+| Uçtan uca test: koşular, gecikme sınırı | `ayarlar/test_ayarlari.py` | `"kosular": [("S1", "sabit", 42), ("S2", "adaptif", 42)]`, `"gecikme_p95_siniri_s": 5.0` |
 | Grafana panosu | `betikler/grafana_pano_uret.py` (eşik / pencere / kavşaklar `ayarlar/`'dan okunur) | `python betikler/grafana_pano_uret.py` → `docker/grafana/panolar/trafik_canli.json` |
 | Harita / kavşak tanımı | `ayarlar/harita_ayarlari.py` | Değiştirmeyin: ağın yeniden üretilmesi gerekir (`kurulum.py`) |
 
@@ -410,6 +414,40 @@ python betikler/performans.py temizle         # yük testi kayıtlarını ClickH
 Darboğaz Spark'tır: pencere hesabı her koşu-kavşak için Python'da (pandas) yapılır. Yük testi SUMO koşusu yokken
 çalıştırılmalıdır (betik her kademeden önce Spark'ın boşalmasını bekler).
 
+## Uçtan uca test
+
+`betikler/uctan_uca_test.py`, bütün sistemi gerçek servislerle çalıştırır ve her halkayı ayrı ayrı denetler. Sonuç
+ekrana ve [`sonuclar/uctan_uca_test_raporu.md`](sonuclar/uctan_uca_test_raporu.md) dosyasına yazılır; çıkış kodu
+0 = geçti, 1 = kaldı.
+
+```bash
+docker compose run --rm simulasyon python betikler/uctan_uca_test.py                     # S1 sabit + S2 adaptif, ~4 dk
+docker compose run --rm simulasyon python betikler/uctan_uca_test.py --kosu S3 adaptif 43 # başka bir koşu
+python betikler/uctan_uca_test.py                                                       # bilgisayarda (SUMO kurulu)
+```
+
+| # | Denetim | Nasıl |
+|---|---|---|
+| 0 | Ön koşul | Kafka'da 4 topic, Spark'ta 2 akış sorgusu, karar servisi ve ClickHouse'un Kafka tüketicileri etkin; ClickHouse tabloları ve Grafana panosu var. Biri eksikse koşu başlamaz ve test ~2 s'de hangi servisin kapalı olduğunu yazar |
+| 1 | SUMO → Kafka | gönderilen = teslim edilen = üretilen ölçüm, teslim hatası 0 |
+| 2 | Kafka → ClickHouse | ölçümlerin hepsi tam bir kez saklandı (kayıp 0, çift 0); koşu başladı / bitti olayları var |
+| 3 | Süreklilik | her 5 s'lik simülasyon adımı ve her detektör kaydı var |
+| 4 | Kafka → Spark | beklenen her pencere göstergesi (10 / 60 / 100 s, her kavşak) üretildi |
+| 5 | Spark → karar servisi | (adaptif) her 100 s pencere ve her kavşak için bir karar |
+| 6 | Karar servisi → SUMO | (adaptif) SUMO kararların hepsini aldı; uygulanan plan değişikliği = istenen |
+| 7 | Gecikme | (adaptif) ölçüm → karar p95 ≤ 5 s |
+| 8 | Tekrarlanabilirlik | (adaptif) kararların hepsi ClickHouse'taki, karar servisiyle yapılmış önceki tamamlanmış aynı koşularla aynı; trafik metrikleri `metrik_ozeti.csv` ile aynı |
+| 9 | Grafana | pano, koşunun verisini ClickHouse veri kaynağından okuyor |
+| 10 | Hata tablosu | test boyunca ClickHouse'a çözülemeyen Kafka mesajı gelmedi |
+
+Son sonuç (Docker): **24 denetim geçti, 0 kaldı, 0 uyarı**. S1 sabit ve S2 adaptif koşularının 24 trafik metriği
+deney tablosuyla birebir aynı; S2 adaptif t42'nin 132 kararı, karar servisiyle yapılmış önceki 13 tamamlanmış
+koşunun (bilgisayardaki Windows SUMO'su ve Docker'daki Linux SUMO'su) hepsiyle aynı. Deney tablosu karar mantığından
+eski kalırsa (plan değişikliği sayısı farklı) fark KALDI değil UYARI olarak açıklamasıyla yazılır.
+
+Karar servisi ya da Spark kapalıyken test ön koşulda durur (denendi):
+`[✗] Karar servisi ve ClickHouse Kafka'yı dinliyor: üyesi olmayan tüketici grubu: ['karar-servisi']`.
+
 ## Adaptif kontrol nasıl çalışır?
 
 Kural `betikler/esik_karari.py`, ayarlar `ayarlar/adaptif_ayarlar.py` (PDF §5). Karar servisinde ve yerel kontrolde aynıdır:
@@ -604,6 +642,7 @@ python betikler/ekran_goruntusu_al.py                         # sumo-gui ekran g
 | `karar_servisi.py` | Karar servisi (Docker): `trafik.gostergeler` → eşik kuralı → `trafik.kararlar` |
 | `clickhouse_ozet.py` | ClickHouse izleme/test aracı: satır sayıları, koşular, gecikmeler, hatalar, serbest sorgu |
 | `performans.py` | Sistem performansı: koşu gecikme / kayıt/s / süreklilik ölçümü, yük testi, rapor ve grafikler |
+| `uctan_uca_test.py` | Uçtan uca test: bütün zinciri gerçek servislerle çalıştırıp 24 denetim yapar (GEÇTİ / KALDI) |
 | `grafana_pano_uret.py` | Grafana panosunu (`docker/grafana/panolar/trafik_canli.json`) ayarlardan üretir |
 | `canli_veri.py` | Sabit ve adaptif için ortak TraCI döngüsü; 22 E2 detektöründen canlı ölçüm → JSONL (+ Kafka) |
 | `kafka_yayinci.py` | Canlı kayıtları Kafka'ya gönderen üretici (topic oluşturma, hata yönetimi, teslim sayıları) |
@@ -720,25 +759,38 @@ Kuyruk zaman serileri: `sonuclar/grafikler/kavsak_kuyruklari_S1_S2_S3.png`.
 
 ### Sabit zamanlı ↔ adaptif kontrol (3 tohum ortalaması)
 
-`python betikler/ana.py --deney` (12.12.2026). Aynı rota dosyaları ve aynı tohumlar. Tam tablo:
+`python betikler/ana.py --deney` (16.12.2026, Docker'daki `simulasyon` servisiyle). Adaptif koşularda kararları
+karar servisi verdi (kapalı çevrim: SUMO → Kafka → Spark → karar servisi → SUMO). Sabit ve adaptif koşular aynı rota
+dosyalarını ve aynı tohumları kullandı. 18 koşunun hepsi tamamlandı: adaptif koşularda **eksik karar 0**, Kafka
+teslimi tam, ölçüm → karar gecikmesi ort. 2.0–2.3 s (p95 ≤ 2.95 s). Tam tablo:
 [`sonuclar/kontrol_karsilastirma.md`](sonuclar/kontrol_karsilastirma.md).
 
 | Metrik | S1 sabit → adaptif | S2 sabit → adaptif | S3 sabit → adaptif |
 |---|---|---|---|
-| Ort. bekleme (s, ağ içinde) | 59.4 → 57.9 (−2.5%) | 196.6 → 161.9 (**−17.7%**) | 78.5 → 86.0 (+9.6%) |
-| Ort. giriş gecikmesi (s, ağa girmeden önce) | 0.5 → 0.5 | 98.7 → 51.5 (**−47.8%**) | 194.1 → 174.8 (−9.9%) |
-| Ort. seyahat süresi (s) | 152.8 → 151.2 | 337.8 → 291.3 (**−13.7%**) | 181.3 → 190.0 (+4.8%) |
-| Throughput (araç/sa) | 2223 → 2225 | 2778 → 2950 (+6.2%) | 1976 → 1983 |
-| Ağa hiç giremeyen araç | 0 → 0 | 48.0 → 4.7 | 14.0 → 4.0 |
-| Plan değişikliği (koşu başına) | 2–4 | 13–15 | 2–10 |
+| Ort. bekleme (s, ağ içinde) | 59.4 → 59.1 (−0.6%) | 196.6 → 162.6 (**−17.3%**) | 78.5 → 85.2 (+8.5%) |
+| Ort. giriş gecikmesi (s, ağa girmeden önce) | 0.5 → 0.5 | 98.7 → 54.8 (**−44.4%**) | 194.1 → 171.3 (−11.7%) |
+| Bekleme + giriş gecikmesi (s) | 60.0 → 59.6 | 295.3 → 217.4 (**−26.4%**) | 272.5 → 256.5 (−5.9%) |
+| Ort. seyahat süresi (s) | 152.8 → 152.6 | 337.8 → 292.4 (**−13.4%**) | 181.3 → 189.3 (+4.4%) |
+| Throughput (araç/sa) | 2223 → 2224 | 2778 → 2950 (+6.2%) | 1976 → 1986 (+0.5%) |
+| Ağa hiç giremeyen araç | 0 → 0 | 48.0 → 1.0 | 14.0 → 0.3 |
+| Plan değişikliği (koşu başına) | 2–4 | 13–16 | 2–10 |
 | Çalışma anında çakışan yeşil | 0 | 0 | 0 |
 
 - **S1:** adaptif kontrol çoğunlukla A (baz) planında kalır; fark ihmal edilebilir. Beklenen davranış budur.
-- **S2:** belirgin iyileşme (bekleme, seyahat süresi, giriş gecikmesi, throughput).
-- **S3:** karışık. K3'e verilen ek yeşil (B planı) ağa giren araç sayısını artırır: giriş gecikmesi −10%, ağa
-  giremeyen araç 14 → 4.0; ama bu araçlar ağ içinde K3 kuyruğuna eklendiği için ağ içi bekleme +10% artar. Araç başına
-  toplam gecikme (bekleme + giriş gecikmesi) 272.6 → 260.8 s (−4%). Eşikler S3'e göre ayarlanmadı (bkz.
+- **S2:** belirgin iyileşme (bekleme, seyahat süresi, giriş gecikmesi, throughput; ağa giremeyen araç 48 → 1).
+- **S3:** karışık. K3'e verilen ek yeşil (B planı) ağa giren araç sayısını artırır: giriş gecikmesi −12%, ağa
+  giremeyen araç 14 → 0.3; ama bu araçlar ağ içinde K3 kuyruğuna eklendiği için ağ içi bekleme +8.5% artar. Araç
+  başına toplam gecikme (bekleme + giriş gecikmesi) 272.5 → 256.5 s (−5.9%). Eşikler S3'e göre ayarlanmadı (bkz.
   `ayarlar/adaptif_ayarlar.py` → `ESIKLER` seçim kuralı).
+- **Önceki deneyle fark:** 12.12.2026'daki ilk deneyde karar SUMO ile aynı süreçte, pencere bitişinde veriliyordu
+  (`--karar yerel`; karar servisi henüz yoktu). Karar servisinin kararı ise Spark'ın pencereyi filigranla kapatması
+  için pencere bitişinden 10 simülasyon saniyesi sonra gelir (`spark_ayarlari.py` → `gecikme_toleransi_s`). Plan bir
+  sonraki döngü başında uygulandığından bu 10 s bazı değişiklikleri bir döngü kaydırır; sonraki pencerelerin
+  ölçümleri ve kararları da buna göre değişir (S2 t42: 13 → 16 plan değişikliği). Sonuçların yönü aynı kaldı (S2
+  bekleme −17.7% → −17.3%). Denendi: aynı koşu `--karar yerel` ile eski tablodaki değeri birebir verir (S2 t42
+  bekleme 171.19 s, 13 değişiklik). Sabit zamanlı koşuların 9'u da öncekiyle bayt bayt aynı.
+- **Tekrarlanabilirlik:** aynı koşu tekrarlandığında kararların hepsi aynıdır (S2 t42 karar servisiyle 14 kez; bilgisayardaki
+  Windows SUMO'su ve Docker'daki Linux SUMO'su: [`sonuclar/uctan_uca_test_raporu.md`](sonuclar/uctan_uca_test_raporu.md)).
 
 
 Hocanın isterlerine göre madde madde durum, OSM doğrulaması ve görsel değerlendirme: [`sonuclar/degerlendirme_raporu.md`](sonuclar/degerlendirme_raporu.md) ve [`sonuclar/osm_dogrulama_raporu.md`](sonuclar/osm_dogrulama_raporu.md).
